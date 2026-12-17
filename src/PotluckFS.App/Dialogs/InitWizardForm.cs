@@ -119,7 +119,7 @@ public sealed class InitWizardForm : Form
             Height = 190
         };
         _backupEnabled = new CheckBox { Text = "现在配置定时备份", AutoSize = true, Checked = true, BackColor = Color.White, ForeColor = Theme.TextPrimary };
-        _backupTarget = Ui.TextBox("备份目标目录", Path.Combine(AppPaths.DataRoot, "backups"));
+        _backupTarget = Ui.TextBox("备份目标目录", AppPaths.BackupRoot);
         _backupHour = new NumericUpDown { Minimum = 0, Maximum = 23, Value = 2, Width = 80 };
         _backupRetention = new NumericUpDown { Minimum = 1, Maximum = 365, Value = 14, Width = 80 };
         _readAudit = new CheckBox { Text = "同时记录读取/浏览事件（事件量大，默认不勾选）", AutoSize = true, BackColor = Color.White };
@@ -694,7 +694,7 @@ public sealed class InitWizardForm : Form
         manifest.Settings.AuditArchiveEnabled = _auditArchiveEnabled.Checked && auditSelected && _registerTasks.Checked;
         manifest.Settings.AuditConfigured = false;
         manifest.Settings.TrayAutoStart = false;
-        manifest.Settings.AuditArchivePath = Path.Combine(AppPaths.DataRoot, "audit-archive");
+        manifest.Settings.AuditArchivePath = AppPaths.AuditArchiveRoot;
 
         manifest.Backup.Enabled = _backupEnabled.Checked;
         manifest.Backup.TargetPath = _backupTarget.Text.Trim();

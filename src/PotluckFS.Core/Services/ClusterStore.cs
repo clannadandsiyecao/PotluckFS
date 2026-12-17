@@ -73,11 +73,11 @@ public sealed class ClusterStore
         return demo;
     }
 
-    public string? ArchiveIncompleteManifest()
+    public string? ArchiveIncompleteManifest(string label = "incomplete")
     {
         if (!File.Exists(_manifestPath)) return null;
         var dir = Path.GetDirectoryName(_manifestPath)!;
-        var archive = Path.Combine(dir, "manifest.incomplete-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".json");
+        var archive = Path.Combine(dir, $"manifest.{label}-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".json");
         File.Move(_manifestPath, archive);
         return archive;
     }

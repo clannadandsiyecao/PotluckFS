@@ -15,16 +15,27 @@ public sealed class StoragePage : PageBase
 
     public StoragePage(AppSession session, MainForm host) : base(session, host) { }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         ClearBlocks();
         var m = Session.Manifest;
         if (m is null) return;
+        if (m.Units.All(u => u.Id != _selectedUnitId)) _selectedUnitId = m.Units.FirstOrDefault()?.Id;
 
-        var header = Header("存储与迁移", "当前版本迁移仅做“复制到目标位置并校验”，不切换映射、不删除源文件；源空间释放功能已停用",
-            Ui.SecondaryButton("刷新", 82));
-        var refresh = header.Controls.OfType<FlowLayoutPanel>().SelectMany(f => f.Controls.OfType<RoundedButton>()).FirstOrDefault();
-        if (refresh is not null) refresh.Click += (_, _) => { Session.Load(); Host.RefreshAll(); };
+        var actor = Session.ActiveMember;
+        var isMaster = !m.IsDemo && actor is { IsActive: true } && actor.Role == MemberRole.Master;
+        var isMember = !m.IsDemo && actor is { IsActive: true } && actor.Role != MemberRole.Master;
+        var clearShareButton = Ui.SecondaryButton(isMember ? "退出共享" : "清除共享", 104);
+        clearShareButton.Height = 32;
+        clearShareButton.Enabled = isMaster || isMember;
+        clearShareButton.Click += (_, _) => ClearCurrentShare();
+        var header = Header("存储与迁移",
+            isMember
+                ? "退出共享只清理本机加入配置、入口映射和本机发布的共享，不删除实际文件，也不影响主用户和其他成员"
+                : "清除共享会清空本机配置并回到欢迎页，但不会删除实际文件夹及文件",
+            Ui.SecondaryButton("刷新", 82), clearShareButton);
+        var buttons = header.Controls.OfType<FlowLayoutPanel>().SelectMany(f => f.Controls.OfType<RoundedButton>()).ToList();
+        if (buttons.Count >= 2) buttons[0].Click += (_, _) => { Session.Load(); Host.RefreshAll(); };
         AddBlock(header, 12);
         AddBlock(BuildNodeCards(m), 14);
         AddBlock(BuildUnitsCard(m), 14);
@@ -263,7 +274,7 @@ public sealed class StoragePage : PageBase
                 Session.Save();
                 var keys = new List<string> { "mapping", "network" };
                 if (m.Settings.AuditConfigured) keys.Add("audit");
-                var request = new ElevatedRequest { Op = "fix", CheckKeys = keys };
+                var request = new ElevatedRequest { Op = "fix", CheckKeys = keys, WorkspaceRoot = Session.ActiveWorkspaceRoot };
                 if (ElevatedHelper.RunElevated(request, out _, out var elevateError))
                 {
                     var updated = Session.Store.Load();
@@ -284,9 +295,11 @@ public sealed class StoragePage : PageBase
             var master = ManifestService.GetMaster(m);
             var account = string.IsNullOrWhiteSpace(master?.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount;
             var publishName = $"PotluckFS-{unit.Id}";
-            var share = SecurityService.ConfigureSmbShare(publishName, dialog.PhysicalFolder, account);
-            if (share.Success) unit.ShareName = publishName;
-            else warnings.Add("文件夹已登记，但共享发布失败（其他电脑暂时无法访问）：" + share.Detail);
+            var share = SecurityService.ConfigureSmbShareForUnit(m, publishName, dialog.PhysicalFolder, unit.Id, account);
+            if (share.Success && LocalSmbShareInspector.ShareMatchesPath(publishName, dialog.PhysicalFolder))
+                unit.ShareName = publishName;
+            else
+                warnings.Add("文件夹已登记，但共享发布失败（其他电脑暂时无法访问）：" + share.Detail);
 
             var links = SymbolicLinkService.ApplyAll(m);
             var failed = links.Where(l => !l.Success).ToList();
@@ -304,6 +317,136 @@ public sealed class StoragePage : PageBase
         catch (Exception ex)
         {
             Host.ShowToast("登记文件夹失败：" + ex.Message, "danger");
+        }
+    }
+
+    private void ClearCurrentShare()
+    {
+        var m = Session.Manifest;
+        var actor = Session.ActiveMember;
+        if (m is null) return;
+        if (m.IsDemo)
+        {
+            Host.ShowToast("演示模式不执行清除共享操作。", "info");
+            return;
+        }
+        if (actor is null || !actor.IsActive)
+        {
+            Host.ShowToast("当前没有可用的成员身份，无法清除本机配置。", "warning");
+            return;
+        }
+        var isMaster = actor.Role == MemberRole.Master;
+        var actionName = isMaster ? "清除共享" : "退出共享";
+        var localNode = m.Nodes.FirstOrDefault(AppPaths.IsLocalNode);
+        var shareNames = m.Units
+            .Where(u => localNode is not null && u.OwnerNodeId == localNode.Id)
+            .Select(u => u.ShareName)
+            .Where(n => !string.IsNullOrWhiteSpace(n) && n.StartsWith("PotluckFS-", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var message = isMaster
+            ? $"将清除整个共享“{m.ShareName}”：\n" +
+              (shareNames.Count > 0
+                  ? $"• 停止本机由 PotluckFS 发布的 {shareNames.Count} 个 SMB 共享：{string.Join("、", shareNames.Take(4))}{(shareNames.Count > 4 ? " 等" : string.Empty)}（需要管理员授权）；\n"
+                  : "• 本机没有需要停止的 PotluckFS SMB 共享；\n") +
+              "• 移除当前电脑统一访问入口中的所有映射链接；\n" +
+              "• 清除本机共享配置、成员、权限和操作记录，并把旧清单备份到数据目录；\n" +
+              "• 清除后程序回到欢迎页，可以重新创建或加入共享；\n" +
+              "• 不会删除、移动或修改任何实际文件夹及其中的文件；其他电脑上的旧配置不会自动清除，需要各自清除或重新加入。\n\n" +
+              "确定要清除共享吗？"
+            : $"将退出共享“{m.ShareName}”（只影响本机）：\n" +
+              (shareNames.Count > 0
+                  ? $"• 停止本机在这个共享中发布的 {shareNames.Count} 个 SMB 共享：{string.Join("、", shareNames.Take(4))}{(shareNames.Count > 4 ? " 等" : string.Empty)}（需要管理员授权）；\n"
+                  : "• 本机在这个共享中没有发布 SMB 共享；\n") +
+              "• 移除本机统一访问入口中的映射链接，并删除桌面上的 PotluckFS 共享快捷方式；\n" +
+              "• 只清除本机保存的加入配置，不修改主用户或其他成员的配置；\n" +
+              "• 不会删除、移动或修改本机或主电脑上的任何实际文件夹及文件；以后需要时可重新申请加入。\n\n" +
+              "确定要退出共享吗？";
+        if (!Host.Confirm(isMaster ? "确认清除共享" : "确认退出共享", message)) return;
+
+        try
+        {
+            if (shareNames.Count > 0)
+            {
+                if (WindowsProcess.IsAdministrator())
+                {
+                    var failures = new List<string>();
+                    foreach (var shareName in shareNames)
+                    {
+                        var item = SecurityService.RemoveSmbShare(shareName);
+                        if (!item.Success) failures.Add(item.Detail);
+                    }
+                    if (failures.Count > 0)
+                    {
+                        Host.ShowToast("清除共享已取消：停止 SMB 共享失败（" + failures[0] + "）。共享配置未改动。", "warning");
+                        return;
+                    }
+                }
+                else
+                {
+                    var request = new ElevatedRequest { Op = "remove-share", ShareNames = shareNames, WorkspaceRoot = Session.ActiveWorkspaceRoot };
+                    if (!ElevatedHelper.RunElevated(request, out _, out var elevateError))
+                    {
+                        Host.ShowToast("清除共享已取消：停止 SMB 共享未完成（" + elevateError + "）。共享配置未改动。", "warning");
+                        return;
+                    }
+                }
+            }
+
+            var warnings = new List<string>();
+            if (!string.IsNullOrWhiteSpace(m.LocalEntryPath))
+            {
+                foreach (var unit in m.Units)
+                {
+                    var linkPath = Path.Combine(m.LocalEntryPath, unit.LogicalPath.Replace('/', Path.DirectorySeparatorChar));
+                    var unlink = SymbolicLinkService.RemoveLink(linkPath, unit.Id);
+                    if (!unlink.Success) warnings.Add(unlink.Message);
+                }
+            }
+
+            if (!isMaster)
+            {
+                try
+                {
+                    var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    var candidates = new[] { DesktopShortcutService.ResolveShortcutName(m), m.ShareName }
+                        .Select(DesktopShortcutService.SanitizeFileName)
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    if (candidates.Count == 0) candidates.Add("PotluckFS共享");
+                    foreach (var baseName in candidates)
+                    {
+                        foreach (var fileName in new[] { baseName + ".lnk", baseName + " - PotluckFS.lnk" })
+                        {
+                            var path = Path.Combine(desktop, fileName);
+                            if (File.Exists(path)) File.Delete(path);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    warnings.Add("桌面快捷方式未删除：" + ex.Message);
+                }
+            }
+            ManifestService.AddLog(m, actor, actionName, m.ShareName, warnings.Count == 0 ? "成功" : "部分成功",
+                (isMaster ? "已清除本机共享配置并回到欢迎页" : "已退出共享并清除本机加入配置") +
+                "；实际文件夹及文件未删除、未移动" +
+                (warnings.Count > 0 ? "；" + string.Join("；", warnings) : string.Empty));
+            _selectedUnitId = null;
+            var archive = Session.ClearClusterAfterShareCleanup();
+            var nextShare = Session.Manifest?.ShareName;
+            Host.ShowToast(string.IsNullOrEmpty(nextShare)
+                    ? (isMaster ? "已清除共享，本机配置已清空并回到欢迎页；实际文件夹及文件保持原位"
+                                : "已退出共享，本机加入配置已清除；实际文件夹及文件保持原位")
+                    : $"已{(isMaster ? "清除" : "退出")}共享“{m.ShareName}”，已自动切换到“{nextShare}”；实际文件夹及文件保持原位"
+                    + (warnings.Count > 0 ? $"，但部分清理未完成：{warnings[0]}" : string.Empty)
+                    + (string.IsNullOrWhiteSpace(archive) ? "。" : $"；旧清单已备份为 {Path.GetFileName(archive)}。"),
+                warnings.Count == 0 ? "success" : "warning");
+        }
+        catch (Exception ex)
+        {
+            Host.ShowToast("清除共享失败：" + ex.Message, "danger");
         }
     }
 

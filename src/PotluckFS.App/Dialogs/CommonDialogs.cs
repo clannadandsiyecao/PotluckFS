@@ -325,10 +325,15 @@ public sealed class SettingsDialog : BaseDialog
     private readonly bool _originalTray;
     private readonly CheckBox _discovery;
     private readonly Label _joinCodeLabel;
+    private readonly RoundedButton _saveButton;
+    private readonly RoundedButton _cancelButton;
+    private readonly FlowLayoutPanel _busyPanel;
+    private readonly Label _busyLabel;
+    private bool _saving;
     private string _joinCode;
 
     public SettingsDialog(ClusterManifest manifest, Func<bool, Task> setTray, Func<Task<string>> registerTasks, Action exportConfig, Action importConfig)
-        : base("设置", $"数据目录：{AppPaths.DataRoot}", 640, 680)
+        : base("设置", $"数据目录：{AppPaths.ActiveRoot}", 640, 680)
     {
         _manifest = manifest;
         _setTray = setTray;
@@ -385,10 +390,25 @@ public sealed class SettingsDialog : BaseDialog
             MessageBox.Show(this, msg, "计划任务", MessageBoxButtons.OK, MessageBoxIcon.Information);
         };
         var auditFix = Ui.SecondaryButton("启用文件系统审核策略", 160);
-        auditFix.Click += (_, _) =>
+        auditFix.Click += async (_, _) =>
         {
-            var result = PotluckFS.Windows.SecurityService.EnableAuditPolicy(_readAudit.Checked);
-            MessageBox.Show(this, result.Detail, result.Title, MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            auditFix.Enabled = false;
+            var oldText = auditFix.Text;
+            auditFix.Text = "正在启用…";
+            try
+            {
+                var result = await Task.Run(() => PotluckFS.Windows.SecurityService.EnableAuditPolicy(_readAudit.Checked));
+                MessageBox.Show(this, result.Detail, result.Title, MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "启用审核策略失败：" + ex.Message, "启用失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                auditFix.Text = oldText;
+                auditFix.Enabled = true;
+            }
         };
         sysButtons.Controls.Add(regTasks);
         sysButtons.Controls.Add(auditFix);
@@ -411,10 +431,11 @@ public sealed class SettingsDialog : BaseDialog
         codeRow.Controls.Add(rotateCode);
         discoveryStack.Controls.Add(_discovery);
         discoveryStack.Controls.Add(codeRow);
-        var discoveryNote = Ui.Label("开启后本机作为主节点时监听 UDP 45889 并添加入站防火墙规则；加入者需输入上面的 6 位加入码。\n仅同一局域网/同一网段可发现；主电脑休眠、关闭或防火墙拦截时请改用加入配置包。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        var discoveryNote = Ui.Label("开启后本机作为主节点时监听 UDP 45889 并添加入站防火墙规则；加入者需输入上面的 6 位加入码。\n保存设置时会检查并配置该防火墙规则（可能需要管理员授权），请稍候；仅同一局域网/同一网段可发现；主电脑休眠、关闭或防火墙拦截时请改用加入配置包。", 8.5f, FontStyle.Regular, Theme.TextMuted);
         discoveryNote.MaximumSize = new Size(520, 0);
         discoveryStack.Controls.Add(discoveryNote);
         discoveryCard.Controls.Add(discoveryStack);
+        discoveryCard.Height = 150;
         stack.Controls.Add(discoveryCard);
 
         var configCard = new CardPanel { Width = 560, Height = 98, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 0) };
@@ -431,44 +452,115 @@ public sealed class SettingsDialog : BaseDialog
         configCard.Controls.Add(configStack);
         stack.Controls.Add(configCard);
 
-        var about = Ui.Label("PotluckFS v0.2.4 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        var about = Ui.Label("PotluckFS v0.2.5 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
         about.Margin = new Padding(2, 12, 0, 0);
         stack.Controls.Add(about);
         ContentArea.Controls.Add(stack);
 
         var cancel = AddCancel();
+        _cancelButton = cancel;
         var ok = AddPrimary("保存设置");
-        ok.Click += async (_, _) =>
+        _saveButton = ok;
+        ok.Click += async (_, _) => await SaveAsync();
+
+        // 保存期间在底部按钮左侧显示进度条和当前步骤，避免界面看起来无响应。
+        Footer.Height = 70;
+        _busyPanel = new FlowLayoutPanel { Width = 370, Height = 36, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.Transparent, Visible = false, Margin = new Padding(0, 2, 12, 0) };
+        _busyLabel = new Label { Text = "正在保存设置…", AutoSize = false, Width = 250, Height = 30, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.Font(8.75f, FontStyle.Bold), ForeColor = Theme.Primary, BackColor = Color.Transparent };
+        var busyBar = new ProgressBar { Style = ProgressBarStyle.Marquee, Width = 100, Height = 14, MarqueeAnimationSpeed = 30, Margin = new Padding(0, 6, 0, 0) };
+        _busyPanel.Controls.Add(_busyLabel);
+        _busyPanel.Controls.Add(busyBar);
+        Footer.Controls.Add(_busyPanel);
+        FormClosing += (_, e) => { if (_saving) e.Cancel = true; };
+        CancelButton = cancel;
+    }
+
+    private void BeginBusy(string detail)
+    {
+        _saving = true;
+        _saveButton.Enabled = false;
+        _cancelButton.Enabled = false;
+        if (AcceptButton is Button accept) accept.Enabled = false;
+        ContentArea.Enabled = false;
+        _busyLabel.Text = detail;
+        _busyPanel.Visible = true;
+        _busyLabel.Refresh();
+        Application.DoEvents();
+    }
+
+    private void UpdateBusy(string detail)
+    {
+        _busyLabel.Text = detail;
+        _busyLabel.Refresh();
+        Application.DoEvents();
+    }
+
+    private void EndBusy()
+    {
+        _saving = false;
+        _busyPanel.Visible = false;
+        ContentArea.Enabled = true;
+        _saveButton.Enabled = true;
+        _cancelButton.Enabled = true;
+        if (AcceptButton is Button accept) accept.Enabled = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+        var manifest = _manifest;
+        if (_tray.Checked != _originalTray && !manifest.Settings.TrayAutoStart)
         {
-            if (_tray.Checked != _originalTray && !manifest.Settings.TrayAutoStart)
-            {
-                var answer = MessageBox.Show(this,
-                    "开启后将在 Windows 登录时延迟约 20 秒启动托盘程序（普通权限）。\n是否创建当前用户的登录任务？",
-                    "启用托盘自启", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (answer != DialogResult.Yes)
-                {
-                    _tray.Checked = false;
-                }
-            }
+            var answer = MessageBox.Show(this,
+                "开启后将在 Windows 登录时延迟约 20 秒启动托盘程序（普通权限）。\n是否创建当前用户的登录任务？",
+                "启用托盘自启", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (answer != DialogResult.Yes)
+                _tray.Checked = false;
+        }
+
+        BeginBusy("正在保存设置，请稍候…");
+        try
+        {
             manifest.Settings.AuditArchiveEnabled = _archive.Checked;
             manifest.Settings.EnableReadAudit = _readAudit.Checked;
             manifest.Settings.AuditRetentionDays = (int)_retention.Value;
             manifest.Settings.AuditArchivePath = _archivePath.Text.Trim();
             manifest.Settings.TrayAutoStart = _tray.Checked;
+
             if (_discovery.Checked)
             {
-                var st = PotluckFS.Windows.DiscoveryService.EnsureFirewallRule();
+                UpdateBusy("正在检查局域网发现防火墙规则…");
+                using var firewallCts = new CancellationTokenSource();
+                PotluckFS.Windows.SecurityOperationResult st;
+                try
+                {
+                    st = await Task.Run(() => PotluckFS.Windows.DiscoveryService.EnsureFirewallRule(), firewallCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    EndBusy();
+                    MessageBox.Show(this, "检查局域网发现防火墙规则失败：" + ex.Message, "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 if (!st.Success && !PotluckFS.Windows.WindowsProcess.IsAdministrator())
                 {
+                    UpdateBusy("需要管理员授权，请在系统窗口点“是”…");
                     var req = new ElevatedRequest { Op = "discovery-firewall" };
-                    if (!ElevatedHelper.RunElevated(req, out var resp, out var err))
+                    var elevResult = await Task.Run(() =>
                     {
-                        MessageBox.Show(this, "无法添加局域网发现所需的防火墙规则：" + (string.IsNullOrWhiteSpace(err) ? resp?.Message : err), "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        var okElev = ElevatedHelper.RunElevated(req, out var resp, out var err);
+                        return (Success: okElev, Message: string.IsNullOrWhiteSpace(err) ? (resp?.Message ?? string.Empty) : err);
+                    });
+                    if (!elevResult.Success)
+                    {
+                        EndBusy();
+                        MessageBox.Show(this, "无法添加局域网发现所需的防火墙规则：" + elevResult.Message, "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                 }
                 else if (!st.Success)
                 {
+                    EndBusy();
                     MessageBox.Show(this, "无法添加局域网发现所需的防火墙规则：" + st.Detail, "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -480,11 +572,23 @@ public sealed class SettingsDialog : BaseDialog
             {
                 manifest.Settings.DiscoveryEnabled = false;
             }
+
+            UpdateBusy("正在应用设置（托盘与计划任务）…");
             await _setTray(_tray.Checked);
             DialogResult = DialogResult.OK;
+            _saving = false;
+            _busyPanel.Visible = false;
             Close();
-        };
-        CancelButton = cancel;
+        }
+        catch (Exception ex)
+        {
+            EndBusy();
+            MessageBox.Show(this, "保存设置失败：" + ex.Message, "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            if (_saving) EndBusy();
+        }
     }
 
     private static string GenerateJoinCode() => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();

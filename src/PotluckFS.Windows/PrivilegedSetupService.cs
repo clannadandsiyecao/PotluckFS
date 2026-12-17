@@ -46,10 +46,10 @@ public static class PrivilegedSetupService
             var acl = SecurityService.ApplyFolderAcl(dir, manifest, unit.Id);
             notes.Add(acl.Success ? "✓ 共享文件夹 NTFS 权限已按成员配置" : "! NTFS 权限配置失败：" + acl.Detail);
 
-            if (string.IsNullOrWhiteSpace(unit.ShareName))
+            if (string.IsNullOrWhiteSpace(unit.ShareName) || !LocalSmbShareInspector.ShareMatchesPath(unit.ShareName, dir))
             {
-                var publishName = $"PotluckFS-{unit.Id}";
-                var share = SecurityService.ConfigureSmbShare(publishName, dir, masterAccount);
+                var publishName = string.IsNullOrWhiteSpace(unit.ShareName) ? $"PotluckFS-{unit.Id}" : unit.ShareName;
+                var share = SecurityService.ConfigureSmbShareForUnit(manifest, publishName, dir, unit.Id, masterAccount);
                 if (share.Success)
                 {
                     unit.ShareName = publishName;

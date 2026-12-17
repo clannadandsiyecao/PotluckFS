@@ -44,6 +44,27 @@ public class CardPanel : Panel
     }
 }
 
+public sealed class ToastPanel : Panel
+{
+    public string Message { get; set; } = string.Empty;
+
+    public ToastPanel()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.Clear(BackColor);
+        var rect = ClientRectangle;
+        rect.Inflate(-16, -10);
+        TextRenderer.DrawText(e.Graphics, Message, Theme.Font(9.25f), rect, Color.White,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+    }
+}
+
 public class RoundedButton : Button
 {
     private bool _hover;

@@ -11,7 +11,7 @@ public sealed class WelcomePage : PageBase
         RefreshData();
     }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         if (Session.Manifest is not null) return;
         ClearBlocks();

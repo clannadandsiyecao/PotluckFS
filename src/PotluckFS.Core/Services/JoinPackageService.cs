@@ -32,6 +32,7 @@ public static class JoinPackageService
             node.StorageRoot = string.Empty;
             node.IsOnline = false;
             node.LastSeenAt = default;
+            node.LastPresenceAt = null;
         }
         return ClusterStore.Serialize(clone);
     }

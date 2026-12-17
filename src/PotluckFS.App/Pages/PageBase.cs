@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using PotluckFS.App.UIControls;
 using PotluckFS.Core.Models;
 
@@ -5,9 +6,14 @@ namespace PotluckFS.App.Pages;
 
 public abstract class PageBase : UserControl
 {
+    private const int WM_SETREDRAW = 0x000B;
     protected AppSession Session { get; }
     protected MainForm Host { get; }
     private readonly FlowLayoutPanel _flow;
+    private bool _refreshing;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     protected PageBase(AppSession session, MainForm host)
     {
@@ -15,7 +21,9 @@ public abstract class PageBase : UserControl
         Host = host;
         Dock = DockStyle.Fill;
         BackColor = Theme.Background;
-        AutoScroll = true;
+        AutoScroll = false;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        DoubleBuffered = true;
 
         _flow = new FlowLayoutPanel
         {
@@ -30,17 +38,47 @@ public abstract class PageBase : UserControl
         _flow.Resize += (_, _) => ResizeBlocks();
     }
 
-    public abstract void RefreshData();
+    /// <summary>整页刷新统一入口：暂停绘制与布局，重建完成后再一次性显示，避免按钮点击时整页闪烁。</summary>
+    public void RefreshData()
+    {
+        if (_refreshing) return;
+        _refreshing = true;
+        var scroll = _flow.AutoScrollPosition;
+        Host.BeginBulkUpdate();
+        _flow.SuspendLayout();
+        SetRedraw(false);
+        try
+        {
+            BuildData();
+            ResizeBlocksCore();
+        }
+        finally
+        {
+            _flow.ResumeLayout(true);
+            if (scroll.X != 0 || scroll.Y != 0) _flow.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
+            SetRedraw(true);
+            _flow.Invalidate(true);
+            _flow.Update();
+            Host.EndBulkUpdate();
+            _refreshing = false;
+        }
+    }
+
+    protected abstract void BuildData();
+
+    private void SetRedraw(bool enabled)
+    {
+        if (IsHandleCreated) SendMessage(Handle, WM_SETREDRAW, (IntPtr)(enabled ? 1 : 0), IntPtr.Zero);
+        if (_flow.IsHandleCreated) SendMessage(_flow.Handle, WM_SETREDRAW, (IntPtr)(enabled ? 1 : 0), IntPtr.Zero);
+    }
 
     protected void ClearBlocks()
     {
-        _flow.SuspendLayout();
         foreach (Control control in _flow.Controls.Cast<Control>().ToList())
         {
             _flow.Controls.Remove(control);
             control.Dispose();
         }
-        _flow.ResumeLayout();
     }
 
     protected void AddBlock(Control control, int bottomMargin = 16)
@@ -52,14 +90,20 @@ public abstract class PageBase : UserControl
         _flow.Controls.Add(control);
     }
 
-    private int ContentWidth => Math.Max(520, _flow.ClientSize.Width - _flow.Padding.Horizontal - 6);
+    protected int ContentWidth => Math.Max(420, _flow.ClientSize.Width - _flow.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 6);
 
     private void ResizeBlocks()
     {
-        int width = ContentWidth;
+        if (_refreshing) return;
         _flow.SuspendLayout();
+        ResizeBlocksCore();
+        _flow.ResumeLayout(true);
+    }
+
+    private void ResizeBlocksCore()
+    {
+        int width = ContentWidth;
         foreach (Control c in _flow.Controls) c.Width = width;
-        _flow.ResumeLayout();
     }
 
     protected Panel Header(string title, string subtitle, params Control[] actions)

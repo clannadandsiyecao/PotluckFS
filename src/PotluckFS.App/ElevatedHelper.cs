@@ -18,6 +18,9 @@ internal sealed class ElevatedRequest
     public List<string> CheckKeys { get; set; } = new();
     public bool AuditSelected { get; set; }
     public bool RegisterTasks { get; set; }
+    public string ShareName { get; set; } = string.Empty;
+    public List<string> ShareNames { get; set; } = new();
+    public string WorkspaceRoot { get; set; } = string.Empty;
 }
 
 internal sealed class ElevatedResponse
@@ -108,6 +111,7 @@ internal static class ElevatedHelper
         {
             var request = JsonSerializer.Deserialize<ElevatedRequest>(File.ReadAllText(reqPath, Encoding.UTF8));
             if (request is null) throw new InvalidOperationException("请求内容为空。");
+            if (!string.IsNullOrWhiteSpace(request.WorkspaceRoot)) AppPaths.SetActiveRoot(request.WorkspaceRoot);
             var store = new ClusterStore();
             switch (request.Op.ToLowerInvariant())
             {
@@ -132,6 +136,23 @@ internal static class ElevatedHelper
                     store.Save(manifest);
                     response.Success = true;
                     response.Message = "已完成管理员修复操作，请在界面查看重新检测结果。";
+                    break;
+                }
+                case "remove-share":
+                {
+                    var names = request.ShareNames.Count > 0
+                        ? request.ShareNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                        : new List<string> { request.ShareName };
+                    var details = new List<string>();
+                    var allOk = true;
+                    foreach (var name in names.Where(n => !string.IsNullOrWhiteSpace(n)))
+                    {
+                        var item = SecurityService.RemoveSmbShare(name);
+                        if (!item.Success) allOk = false;
+                        details.Add(item.Detail);
+                    }
+                    response.Success = allOk;
+                    response.Message = string.Join("\n", details);
                     break;
                 }
                 case "discovery-firewall":

@@ -23,15 +23,20 @@ public static class RealFixService
             {
                 var localUnits = localNode is null
                     ? new List<StorageUnit>()
-                    : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id && string.IsNullOrWhiteSpace(u.ShareName)).ToList();
+                    : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id).ToList();
                 if (!WindowsProcess.IsAdministrator())
                 {
                     ManifestService.AddLog(manifest, actor, "发布文件夹共享", "本机", "失败", "需要管理员权限发布 SMB 共享");
                     break;
                 }
+                if (localNode is null)
+                {
+                    ManifestService.AddLog(manifest, actor, "发布文件夹共享", Environment.MachineName, "失败", "找不到本机节点记录，无法发布共享。");
+                    break;
+                }
                 if (localUnits.Count == 0)
                 {
-                    ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode?.DisplayName ?? Environment.MachineName, "成功", "本机已登记的文件夹都已有共享名，无需重复发布");
+                    ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode.DisplayName, "成功", "本机没有登记存放文件夹，无需发布 SMB 共享");
                     break;
                 }
                 var master = ManifestService.GetMaster(manifest);
@@ -40,19 +45,26 @@ public static class RealFixService
                 bool allPublished = true;
                 foreach (var unit in localUnits)
                 {
-                    var publishName = $"PotluckFS-{unit.Id}";
+                    var publishName = string.IsNullOrWhiteSpace(unit.ShareName) ? $"PotluckFS-{unit.Id}" : unit.ShareName;
                     var dir = AppPaths.ResolveUnitPath(manifest, unit);
+                    if (!Directory.Exists(dir))
+                    {
+                        allPublished = false;
+                        details.Add($"{unit.LogicalPath}：实际文件夹不存在（{dir}）");
+                        continue;
+                    }
                     var acl = SecurityService.ApplyFolderAcl(dir, manifest, unit.Id);
                     if (!acl.Success)
                     {
                         allPublished = false;
                         details.Add($"{unit.LogicalPath}：NTFS 权限未完全配置（{acl.Detail}）");
                     }
-                    var share = SecurityService.ConfigureSmbShare(publishName, dir, account);
-                    if (share.Success)
+                    // 每次都按最新权限重建并核对真实 SMB 共享，确保旧共享/仅主用户可访问的共享被修正。
+                    var share = SecurityService.ConfigureSmbShareForUnit(manifest, publishName, dir, unit.Id, account);
+                    if (share.Success && LocalSmbShareInspector.ShareMatchesPath(publishName, dir))
                     {
                         unit.ShareName = publishName;
-                        details.Add($"{unit.LogicalPath}：已发布为 \\\\{Environment.MachineName}\\{publishName}");
+                        details.Add($"{unit.LogicalPath}：已发布并核对为 \\\\{Environment.MachineName}\\{publishName}（NTFS：{acl.Detail}；SMB：{share.Detail}）");
                     }
                     else
                     {
@@ -60,7 +72,8 @@ public static class RealFixService
                         details.Add($"{unit.LogicalPath}：{share.Detail}");
                     }
                 }
-                ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode?.DisplayName ?? Environment.MachineName,
+                if (allPublished) manifest.Settings.SharePermissionsDirty = false;
+                ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode.DisplayName,
                     allPublished ? "成功" : "失败",
                     allPublished ? string.Join("；", details) : $"仅完成本机可验证部分：{string.Join("；", details)}");
                 break;
@@ -135,11 +148,49 @@ public static class RealFixService
                 ManifestService.AddLog(manifest, actor, "修复计划任务", localNode?.DisplayName ?? Environment.MachineName, ok ? "成功" : "失败", detail);
                 break;
             }
+            case "win-profile":
+            {
+                if (!WindowsProcess.IsAdministrator())
+                {
+                    ManifestService.AddLog(manifest, actor, "设置专用网络", "本机", "失败", "需要管理员权限修改 Windows 网络位置");
+                    break;
+                }
+                var result = WindowsShareEnvironmentFixService.SetConnectedNetworksPrivate();
+                ManifestService.AddLog(manifest, actor, "设置专用网络", localNode?.DisplayName ?? Environment.MachineName,
+                    result.Success ? "成功" : "失败", result.Detail);
+                break;
+            }
+            case "win-firewall":
+            {
+                if (!WindowsProcess.IsAdministrator())
+                {
+                    ManifestService.AddLog(manifest, actor, "配置共享防火墙规则", "本机", "失败", "需要管理员权限添加防火墙规则");
+                    break;
+                }
+                var result = WindowsShareEnvironmentFixService.EnsureShareFirewallRules();
+                ManifestService.AddLog(manifest, actor, "配置共享防火墙规则", localNode?.DisplayName ?? Environment.MachineName,
+                    result.Success ? "成功" : "失败", result.Detail);
+                break;
+            }
+            case "win-services":
+            {
+                if (!WindowsProcess.IsAdministrator())
+                {
+                    ManifestService.AddLog(manifest, actor, "启动共享服务", "本机", "失败", "需要管理员权限启动 Windows 共享服务");
+                    break;
+                }
+                var needWorkstation = localNode is not null && manifest.Units.Any(u => u.OwnerNodeId != localNode.Id);
+                var result = WindowsShareEnvironmentFixService.EnsureShareServices(needWorkstation);
+                ManifestService.AddLog(manifest, actor, "启动共享服务", localNode?.DisplayName ?? Environment.MachineName,
+                    result.Success ? "成功" : "失败", result.Detail);
+                break;
+            }
             default:
                 return null;
         }
 
-        var checks = HealthCheckService.Evaluate(manifest);
+        WindowsShareEnvironmentInspector.InvalidateCache();
+        var checks = HealthCheckService.Evaluate(manifest, forceRefreshEnvironment: true);
         manifest.LastChecks = checks;
         return checks.FirstOrDefault(c => c.Key == checkKey);
     }

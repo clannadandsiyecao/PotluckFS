@@ -122,8 +122,10 @@ public class ManifestServiceTests
         var m = NewManifest();
         var checks = HealthCheckService.Evaluate(m);
         Assert.Contains(checks, c => c.Key == "network" && c.Severity == CheckSeverity.Warning);
-        Assert.Contains(checks, c => c.Key == "audit" && c.Severity == CheckSeverity.Error);
+        Assert.Contains(checks, c => c.Key == "audit" && c.Severity == CheckSeverity.Warning);
+        Assert.DoesNotContain(checks.Where(c => c.Key == "audit"), HealthCheckService.IsEssential);
         Assert.Contains(checks, c => c.Key == "backup" && c.Severity == CheckSeverity.Warning);
+        Assert.DoesNotContain(checks.Where(c => c.Key == "backup"), HealthCheckService.IsEssential);
         Assert.Contains(checks, c => c.Key == "mapping" && c.Severity == CheckSeverity.Warning);
         Assert.Contains(checks, c => c.Key == "offline-units");
     }
@@ -268,6 +270,65 @@ public class ManifestServiceTests
     }
 
     [Fact]
+    public void NormalizeLegacyApprovalState_FixesOnlyLegacyRemoteNode()
+    {
+        var m = NewManifest();
+        var bob = m.Members.First(x => x.DisplayName == "bob");
+        bob.WindowsAccount = "pc-b\\bob";
+        bob.CredentialsComplete = false;
+        var legacy = m.Nodes.First(x => x.Id == "pc-b");
+        legacy.OwnerMemberId = bob.Id;
+        legacy.IsOnline = false;
+        legacy.PendingMappings = 1;
+        legacy.CredentialsComplete = false;
+        legacy.LastPresenceAt = null;
+        Assert.True(ManifestService.NormalizeLegacyApprovalState(m));
+        Assert.True(legacy.IsOnline);
+        Assert.Equal(0, legacy.PendingMappings);
+        Assert.True(legacy.CredentialsComplete);
+        Assert.True(bob.CredentialsComplete);
+        Assert.False(ManifestService.NormalizeLegacyApprovalState(m));
+    }
+
+    [Fact]
+    public void HealthCheck_MappingOnlyUsesLocalNode_AndIgnoredKeysAreMarked()
+    {
+        var m = NewManifest();
+        foreach (var n in m.Nodes) n.PendingMappings = 0;
+        m.Nodes[0].HostName = Environment.MachineName;
+        m.Nodes[0].PendingMappings = 0;
+        m.Nodes.First(n => n.Id != m.Nodes[0].Id).PendingMappings = 2;
+        var mapping = HealthCheckService.Evaluate(m).First(c => c.Key == "mapping");
+        Assert.Equal(CheckSeverity.Ok, mapping.Severity);
+
+        m.Nodes[0].PendingMappings = 2;
+        m.Settings.IgnoredCheckKeys.Add("mapping");
+        mapping = HealthCheckService.Evaluate(m).First(c => c.Key == "mapping");
+        Assert.Equal(CheckSeverity.Warning, mapping.Severity);
+        Assert.True(mapping.Ignored);
+    }
+
+    [Fact]
+    public void HealthCheck_IncludesWindowsEnvironmentChecks_AndAllowsIgnoring()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var m = NewManifest();
+        var checks = HealthCheckService.Evaluate(m, forceRefreshEnvironment: true);
+        var env = checks.Where(c => c.Key.StartsWith("win-", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(env);
+        Assert.Contains(env, c => c.Key == "win-profile");
+        Assert.Contains(env, c => c.Key == "win-smb");
+        Assert.Contains(env, c => c.Key == "win-guest");
+        var nonOk = env.FirstOrDefault(c => c.Severity != CheckSeverity.Ok);
+        if (nonOk is not null)
+        {
+            m.Settings.IgnoredCheckKeys.Add(nonOk.Key);
+            var recheck = HealthCheckService.Evaluate(m, forceRefreshEnvironment: true).First(c => c.Key == nonOk.Key);
+            Assert.True(recheck.Ignored);
+        }
+    }
+
+    [Fact]
     public void DeleteMember_RemovesPermissionsAndDeactivates()
     {
         var m = NewManifest();
@@ -276,5 +337,23 @@ public class ManifestServiceTests
         ManifestService.RemoveMember(m, dave.Id, alice);
         Assert.False(dave.IsActive);
         Assert.All(m.Permissions, p => Assert.DoesNotContain(p.Entries, e => e.MemberId == dave.Id));
+    }
+
+    [Fact]
+    public void RemoveStorageUnit_IsMasterOnly_AndCleansPermissionsAndUsage()
+    {
+        var m = NewManifest();
+        var alice = ManifestService.GetMaster(m)!;
+        var bob = m.Members.First(x => x.DisplayName == "bob");
+        var unit = m.Units.First();
+        var node = m.Nodes.First(n => n.Id == unit.OwnerNodeId);
+        Assert.Throws<InvalidOperationException>(() => ManifestService.RemoveStorageUnit(m, unit.Id, bob));
+        Assert.Contains(m.Units, u => u.Id == unit.Id);
+
+        var removed = ManifestService.RemoveStorageUnit(m, unit.Id, alice);
+        Assert.Equal(unit.Id, removed.Id);
+        Assert.DoesNotContain(m.Units, u => u.Id == unit.Id);
+        Assert.DoesNotContain(m.Permissions, p => p.UnitId == unit.Id);
+        Assert.Equal(m.Units.Where(u => u.OwnerNodeId == node.Id).Sum(u => u.SizeBytes), node.UsedBytes);
     }
 }

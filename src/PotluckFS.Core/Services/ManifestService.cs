@@ -50,6 +50,58 @@ public static class ManifestService
     public static Member? GetActiveMember(ClusterManifest manifest, string? memberId) =>
         manifest.Members.FirstOrDefault(m => m.Id == memberId && m.IsActive);
 
+    /// <summary>
+    /// 修复旧版“批准加入申请”留下的不一致状态：旧版会把新成员节点写成离线、待映射 1、凭据待补齐，
+    /// 但新成员当时已在线提交申请，且主用户电脑并不能代为刷新对方电脑的入口映射。
+    /// 只处理符合该旧签名的远端节点，不碰其他正常离线节点。
+    /// </summary>
+    public static bool NormalizeLegacyApprovalState(ClusterManifest manifest)
+    {
+        bool changed = false;
+        foreach (var node in manifest.Nodes)
+        {
+            if (AppPaths.IsLocalNode(node)) { node.IsOnline = true; continue; }
+            if (node.LastPresenceAt is null && !node.IsOnline && node.PendingMappings == 1 && !node.CredentialsComplete
+                && !string.IsNullOrWhiteSpace(node.OwnerMemberId))
+            {
+                node.IsOnline = true;
+                node.LastSeenAt = DateTimeOffset.Now;
+                node.PendingMappings = 0;
+                node.CredentialsComplete = true;
+                changed = true;
+                var member = manifest.Members.FirstOrDefault(m => m.Id == node.OwnerMemberId);
+                if (member is not null && !string.IsNullOrWhiteSpace(member.WindowsAccount) && !member.CredentialsComplete)
+                {
+                    member.CredentialsComplete = true;
+                    changed = true;
+                }
+            }
+        }
+        // 旧版批准申请时没有给新成员写任何文件夹权限，导致批准后实际仍无权访问。
+        // 对已绑定成员电脑、但在全部文件夹中都没有任何权限条目的非主成员，补默认只读权限。
+        foreach (var member in manifest.Members.Where(m => m.IsActive && m.Role != MemberRole.Master && !string.IsNullOrWhiteSpace(m.WindowsAccount)))
+        {
+            var hasAnyEntry = manifest.Permissions.Any(p => p.Entries.Any(e => e.MemberId == member.Id));
+            if (hasAnyEntry) continue;
+            var boundToNode = manifest.Nodes.Any(n => string.Equals(n.OwnerMemberId, member.Id, StringComparison.OrdinalIgnoreCase))
+                              || member.NodeIds.Count > 0;
+            if (!boundToNode) continue;
+            foreach (var unit in manifest.Units)
+            {
+                var permission = manifest.Permissions.FirstOrDefault(p => p.UnitId == unit.Id);
+                if (permission is null)
+                {
+                    permission = new FolderPermission { UnitId = unit.Id };
+                    manifest.Permissions.Add(permission);
+                }
+                permission.SetAccess(member.Id, AccessLevel.ReadOnly);
+                changed = true;
+                manifest.Settings.SharePermissionsDirty = true;
+            }
+        }
+        return changed;
+    }
+
     public static Member AddMember(ClusterManifest manifest, string displayName, string windowsAccount, MemberRole role, Member actor,
         bool credentialsComplete = false)
     {
@@ -260,6 +312,22 @@ public static class ManifestService
         _ = oldOwner;
     }
 
+    /// <summary>主用户清理共享文件夹：只从共享清单移除登记与权限记录，不删除、不移动实际文件夹内容。</summary>
+    public static StorageUnit RemoveStorageUnit(ClusterManifest manifest, string unitId, Member actor)
+    {
+        if (actor.Role != MemberRole.Master || !actor.IsActive)
+            throw new InvalidOperationException("只有主用户可以清理共享文件夹。");
+        var unit = manifest.Units.FirstOrDefault(u => u.Id == unitId)
+            ?? throw new InvalidOperationException("找不到要清理的共享文件夹。");
+        manifest.Units.Remove(unit);
+        manifest.Permissions.RemoveAll(p => p.UnitId == unit.Id);
+        foreach (var node in manifest.Nodes)
+            node.UsedBytes = manifest.Units.Where(u => u.OwnerNodeId == node.Id).Sum(u => u.SizeBytes);
+        manifest.Revision++;
+        manifest.UpdatedAt = DateTimeOffset.Now;
+        return unit;
+    }
+
     public static StorageUnit AddStorageUnit(ClusterManifest manifest, string logicalPath, string ownerNodeId, long sizeBytes, int fileCount, Member actor)
     {
         if (!CanPerform(actor, ManagementAction.Migrate)) throw new InvalidOperationException("当前角色无权新增存储单元。");
@@ -359,7 +427,7 @@ public static class ManifestService
         var nodeId = nodeName.Trim().ToLowerInvariant();
         if (nodeId.Length > 24) nodeId = nodeId[..24];
         var memberId = "m-" + Guid.NewGuid().ToString("N")[..8];
-        var dataRoot = AppPaths.DataRoot;
+        var dataRoot = AppPaths.ActiveRoot;
         var manifest = new ClusterManifest
         {
             ShareName = shareName,

@@ -6,6 +6,7 @@ namespace PotluckFS.Core.Services;
 public static class AppPaths
 {
     private static string? _dataRoot;
+    private static string? _activeRoot;
 
     public static string DataRoot
     {
@@ -17,14 +18,24 @@ public static class AppPaths
         }
     }
 
-    public static string ManifestPath => Path.Combine(DataRoot, "cluster", "manifest.json");
-    public static string LocalStatePath => Path.Combine(DataRoot, "local-state.json");
-    public static string NodesRoot => Path.Combine(DataRoot, "nodes");
-    public static string EntryRoot => Path.Combine(DataRoot, "entry");
-    public static string LogsRoot => Path.Combine(DataRoot, "logs");
-    public static string BackupRoot => Path.Combine(DataRoot, "backups");
-    public static string AuditArchiveRoot => Path.Combine(DataRoot, "audit-archive");
-    public static string ConfigExportsRoot => Path.Combine(DataRoot, "config-exports");
+    /// <summary>当前激活共享的独立数据目录；旧版单一共享时等于 DataRoot，新建的并存共享位于 DataRoot\shares\&lt;id&gt;。</summary>
+    public static string ActiveRoot => _activeRoot ?? DataRoot;
+
+    /// <summary>切换当前共享的数据根目录，让入口、日志、备份、配置导出等按共享隔离。</summary>
+    public static void SetActiveRoot(string? root)
+    {
+        _activeRoot = string.IsNullOrWhiteSpace(root) ? null : Path.GetFullPath(root);
+    }
+
+    public static string WorkspaceRegistryPath => Path.Combine(DataRoot, "workspaces.json");
+    public static string ManifestPath => Path.Combine(ActiveRoot, "cluster", "manifest.json");
+    public static string LocalStatePath => Path.Combine(ActiveRoot, "local-state.json");
+    public static string NodesRoot => Path.Combine(ActiveRoot, "nodes");
+    public static string EntryRoot => Path.Combine(ActiveRoot, "entry");
+    public static string LogsRoot => Path.Combine(ActiveRoot, "logs");
+    public static string BackupRoot => Path.Combine(ActiveRoot, "backups");
+    public static string AuditArchiveRoot => Path.Combine(ActiveRoot, "audit-archive");
+    public static string ConfigExportsRoot => Path.Combine(ActiveRoot, "config-exports");
 
     public static bool IsLocalNode(NodeInfo node)
     {
@@ -75,11 +86,13 @@ public static class AppPaths
     public static void SetDataRootForTests(string root)
     {
         _dataRoot = root;
+        _activeRoot = root;
     }
 
     public static void EnsureBaseDirectories()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ManifestPath)!);
+        Directory.CreateDirectory(DataRoot);
         Directory.CreateDirectory(NodesRoot);
         Directory.CreateDirectory(EntryRoot);
         Directory.CreateDirectory(LogsRoot);

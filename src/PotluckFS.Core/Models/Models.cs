@@ -60,6 +60,8 @@ public sealed class ClusterManifest
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.Now;
     public bool IsDemo { get; set; }
     public string? LocalEntryPath { get; set; }
+    /// <summary>最近一次在本机刷新统一访问入口映射（符号链接/目录联接）的时间；不代表文件内容复制或跨机配置同步。</summary>
+    public DateTimeOffset? LastMappingSyncAt { get; set; }
     public List<NodeInfo> Nodes { get; set; } = new();
     public List<Member> Members { get; set; } = new();
     public List<StorageUnit> Units { get; set; } = new();
@@ -83,6 +85,8 @@ public sealed class NodeInfo
     public string OwnerMemberId { get; set; } = string.Empty;
     public bool IsOnline { get; set; } = true;
     public DateTimeOffset LastSeenAt { get; set; } = DateTimeOffset.Now;
+    /// <summary>最近一次通过局域网在线心跳收到的探测时间；为空表示旧版清单尚未启用实时在线检测。</summary>
+    public DateTimeOffset? LastPresenceAt { get; set; }
     /// <summary>本机存储根目录（仅本机节点有意义，跨机读取时改用节点共享名）。</summary>
     public string StorageRoot { get; set; } = string.Empty;
     /// <summary>本机发布的存储根 SMB 共享名；其他电脑复制到本机时通过 \\Host\StorageShareName 访问。</summary>
@@ -247,6 +251,10 @@ public sealed class ClusterSettings
     public string AuditArchivePath { get; set; } = string.Empty;
     public bool DiscoveryEnabled { get; set; }
     public string JoinCode { get; set; } = string.Empty;
+    /// <summary>用户选择忽略的检查项 Key（如 backup、audit、tasks），可在检查与修复页恢复。</summary>
+    public List<string> IgnoredCheckKeys { get; set; } = new();
+    /// <summary>成员权限已改动但尚未成功应用到本机 Windows SMB 共享 / NTFS ACL。</summary>
+    public bool SharePermissionsDirty { get; set; }
 }
 
 public sealed class CheckResult
@@ -260,6 +268,7 @@ public sealed class CheckResult
     public string FixAction { get; set; } = string.Empty;
     public string Suggestion { get; set; } = string.Empty;
     public DateTimeOffset CheckedAt { get; set; } = DateTimeOffset.Now;
+    public bool Ignored { get; set; }
 }
 
 public sealed class JoinRequest
@@ -271,6 +280,8 @@ public sealed class JoinRequest
     public DateTimeOffset RequestedAt { get; set; } = DateTimeOffset.Now;
     public string InviteCode { get; set; } = string.Empty;
     public string Status { get; set; } = "待处理";
+    public DateTimeOffset? ProcessedAt { get; set; }
+    public string MemberId { get; set; } = string.Empty;
 }
 
 public sealed class BackupSnapshot

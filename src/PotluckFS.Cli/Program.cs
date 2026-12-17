@@ -45,7 +45,7 @@ public static class Program
                     var localNode = m.Nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.HostName)
                         && n.HostName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase));
                     if (localNode is not null) localNode.PendingMappings = failed;
-                    ManifestService.AddLog(m, member, "同步目录映射", localNode?.DisplayName ?? m.ShareName,
+                    ManifestService.AddLog(m, member, "刷新入口映射", localNode?.DisplayName ?? m.ShareName,
                         failed == 0 ? "成功" : (links.Count > 0 && failed < links.Count ? "部分成功" : "失败"),
                         $"{links.Count(l => l.Success)}/{links.Count}");
                     store.Save(m);

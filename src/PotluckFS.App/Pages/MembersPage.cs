@@ -2,6 +2,7 @@ using PotluckFS.App.Dialogs;
 using PotluckFS.App.UIControls;
 using PotluckFS.Core.Models;
 using PotluckFS.Core.Services;
+using PotluckFS.Windows;
 
 namespace PotluckFS.App.Pages;
 
@@ -18,7 +19,7 @@ public sealed class MembersPage : PageBase
 
     public MembersPage(AppSession session, MainForm host) : base(session, host) { }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         ClearBlocks();
         _permissionCombos.Clear();
@@ -54,7 +55,8 @@ public sealed class MembersPage : PageBase
 
     private CardPanel BuildMembersCard(ClusterManifest m)
     {
-        var card = new CardPanel { Height = 392, Padding = new Padding(18, 14, 18, 14) };
+        int gridHeight = 38 + Math.Max(1, m.Members.Count) * 40 + 2;
+        var card = new CardPanel { Height = 14 * 2 + 34 + gridHeight + 44, Padding = new Padding(18, 14, 18, 14) };
         var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, BackColor = Color.White };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -68,22 +70,23 @@ public sealed class MembersPage : PageBase
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "角色", FillWeight = 14 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "状态", FillWeight = 10 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Windows 账号映射", FillWeight = 28 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "凭据", FillWeight = 10 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "凭据", FillWeight = 12 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "加入时间", FillWeight = 16 });
 
         foreach (var member in m.Members)
         {
+            bool accountReady = !string.IsNullOrWhiteSpace(member.WindowsAccount);
             int row = _grid.Rows.Add(
                 member.DisplayName,
                 Formatting.Role(member.Role),
                 member.IsActive ? "正常" : "已停用",
-                string.IsNullOrWhiteSpace(member.WindowsAccount) ? "未映射" : member.WindowsAccount,
-                member.CredentialsComplete ? "已配置" : "待补齐",
+                accountReady ? member.WindowsAccount : "未映射",
+                accountReady ? (member.CredentialsComplete ? "已登记" : "已登记账号") : "缺少账号",
                 member.JoinedAt.ToString("yyyy-MM-dd"));
             _grid.Rows[row].Tag = member.Id;
             _grid.Rows[row].Cells[1].Style.ForeColor = member.Role == MemberRole.Master ? Theme.Primary : member.Role == MemberRole.DeputyAdmin ? Theme.Secondary : Theme.TextSecondary;
             _grid.Rows[row].Cells[2].Style.ForeColor = member.IsActive ? Theme.Success : Theme.TextMuted;
-            _grid.Rows[row].Cells[4].Style.ForeColor = member.CredentialsComplete ? Theme.Success : Theme.Warning;
+            _grid.Rows[row].Cells[4].Style.ForeColor = accountReady ? Theme.Success : Theme.Warning;
         }
         if (_grid.Rows.Count > 0 && m.Members.All(x => x.Id != _selectedMemberId))
             _selectedMemberId = m.Members.FirstOrDefault()?.Id;
@@ -144,19 +147,21 @@ public sealed class MembersPage : PageBase
 
     private CardPanel BuildJoinRequests(ClusterManifest m)
     {
-        var card = new CardPanel { Height = 168, Padding = new Padding(18, 14, 18, 12) };
+        var pending = m.JoinRequests.Where(r => r.Status == "待处理").ToList();
+        int cardHeight = pending.Count == 0 ? 116 : 26 + 26 + pending.Count * 42 + 10;
+        var card = new CardPanel { Height = cardHeight, Padding = new Padding(18, 14, 18, 12) };
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
         stack.Controls.Add(Ui.Label("加入申请", 11f, FontStyle.Bold));
-        if (m.JoinRequests.Count == 0)
+        if (pending.Count == 0)
         {
-            stack.Controls.Add(Ui.Label("暂无待处理的加入申请。主用户或副管理员可在成员电脑上生成一次性邀请码。", 9f, FontStyle.Regular, Theme.TextSecondary));
+            stack.Controls.Add(Ui.Label("暂无待处理的加入申请。其他电脑在“加入共享”中搜索本共享并提交申请后，会显示在这里等你批准或拒绝。", 9f, FontStyle.Regular, Theme.TextSecondary));
         }
         else
         {
-            foreach (var req in m.JoinRequests.ToList())
+            foreach (var req in pending)
             {
                 var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.White, Margin = new Padding(0, 6, 0, 0) };
-                var info = $"{req.DisplayName}（{req.NodeName} · {req.WindowsAccount}）申请加入 · {Formatting.Time(req.RequestedAt)} · 邀请码 {req.InviteCode}";
+                var info = $"{req.DisplayName}（{req.NodeName} · {req.WindowsAccount}）申请加入 · {Formatting.Time(req.RequestedAt)}";
                 var label = new Label { Text = info, AutoSize = true, Font = Theme.Font(9.25f), ForeColor = Theme.TextPrimary, BackColor = Color.White, Margin = new Padding(0, 7, 16, 0) };
                 var approve = Ui.PrimaryButton("批准", 72);
                 approve.Height = 32;
@@ -168,27 +173,58 @@ public sealed class MembersPage : PageBase
                     try
                     {
                         var actor = Session.ActiveMember!;
-                        var member = ManifestService.AddMember(m, req.DisplayName, req.WindowsAccount, MemberRole.Member, actor);
-                        member.NodeIds.Add(req.NodeName.ToLowerInvariant());
-                        if (m.Nodes.All(n => n.Id != req.NodeName.ToLowerInvariant()))
+                        var member = ManifestService.AddMember(m, req.DisplayName, req.WindowsAccount, MemberRole.Member, actor, credentialsComplete: true);
+                        var reqNodeId = req.NodeName.ToLowerInvariant();
+                        if (reqNodeId.Length > 24) reqNodeId = reqNodeId[..24];
+                        if (!member.NodeIds.Contains(reqNodeId)) member.NodeIds.Add(reqNodeId);
+                        var existingNode = m.Nodes.FirstOrDefault(n => n.Id == reqNodeId);
+                        if (existingNode is null)
                         {
                             m.Nodes.Add(new NodeInfo
                             {
-                                Id = req.NodeName.ToLowerInvariant(),
+                                Id = reqNodeId,
                                 DisplayName = req.NodeName,
                                 HostName = req.NodeName,
                                 OwnerMemberId = member.Id,
-                                IsOnline = false,
+                                IsOnline = true,
                                 LastSeenAt = DateTimeOffset.Now,
-                                StorageRoot = Path.Combine(AppPaths.NodesRoot, req.NodeName.ToLowerInvariant()),
-                                PendingMappings = 1,
-                                CredentialsComplete = false
+                                StorageRoot = Path.Combine(AppPaths.NodesRoot, reqNodeId),
+                                PendingMappings = 0,
+                                CredentialsComplete = true
                             });
                         }
-                        m.JoinRequests.Remove(req);
+                        else
+                        {
+                            // 该电脑已在线提交申请，批准时按最近在线状态登记；之后由在线心跳持续刷新。
+                            existingNode.IsOnline = true;
+                            existingNode.LastSeenAt = DateTimeOffset.Now;
+                            existingNode.PendingMappings = 0;
+                            existingNode.CredentialsComplete = true;
+                            if (string.IsNullOrWhiteSpace(existingNode.OwnerMemberId))
+                                existingNode.OwnerMemberId = member.Id;
+                        }
+                        // 新批准成员默认获得已有共享文件夹的只读权限；主用户可在“文件夹权限”页再调整。
+                        foreach (var unit in m.Units)
+                        {
+                            var permission = m.Permissions.FirstOrDefault(p => p.UnitId == unit.Id);
+                            if (permission is null)
+                            {
+                                permission = new FolderPermission { UnitId = unit.Id };
+                                m.Permissions.Add(permission);
+                            }
+                            if (permission.Entries.All(e => e.MemberId != member.Id))
+                                permission.SetAccess(member.Id, AccessLevel.ReadOnly);
+                        }
+                        req.Status = "已批准";
+                        req.ProcessedAt = DateTimeOffset.Now;
+                        req.MemberId = member.Id;
+                        m.Settings.SharePermissionsDirty = true;
                         Session.Save();
-                        Host.ShowToast($"已批准 {req.DisplayName} 加入。", "success");
+                        Host.ShowToast($"已批准 {req.DisplayName} 加入，正在应用共享文件夹权限…", "info");
                         Host.RefreshAll();
+                        _ = ApplyShareAccessAsync(
+                            $"已批准 {member.DisplayName} 并应用共享权限；默认只读，可在“文件夹权限”中调整。",
+                            $"已批准 {member.DisplayName}，但共享权限未应用到系统");
                     }
                     catch (Exception ex)
                     {
@@ -198,7 +234,7 @@ public sealed class MembersPage : PageBase
                 reject.Click += (_, _) =>
                 {
                     req.Status = "已拒绝";
-                    m.JoinRequests.Remove(req);
+                    req.ProcessedAt = DateTimeOffset.Now;
                     if (Session.ActiveMember is not null)
                         ManifestService.AddLog(m, Session.ActiveMember, "拒绝加入申请", req.DisplayName, "成功", req.NodeName);
                     Session.Save();
@@ -223,11 +259,16 @@ public sealed class MembersPage : PageBase
 
     private CardPanel BuildPermissionsCard(ClusterManifest m)
     {
-        var card = new CardPanel { Height = 510, Padding = new Padding(20, 16, 20, 16) };
+        int activeCount = Math.Max(1, m.Members.Count(x => x.IsActive));
+        int headerHeight = 34;
+        int rowHeight = 46;
+        int matrixHeight = headerHeight + activeCount * rowHeight;
+        int cardHeight = 16 * 2 + 46 + matrixHeight + 54;
+        var card = new CardPanel { Height = cardHeight, Padding = new Padding(20, 16, 20, 16) };
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Color.White };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
 
         var top = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.White };
         top.Controls.Add(new Label { Text = "文件夹：", AutoSize = true, Font = Theme.Font(9.25f, FontStyle.Bold), ForeColor = Theme.TextSecondary, BackColor = Color.White, Margin = new Padding(0, 8, 8, 0) });
@@ -252,13 +293,13 @@ public sealed class MembersPage : PageBase
             top.Controls.Add(Ui.Label($"存放电脑：{selected.OwnerNodeId} · {(canEdit ? "可编辑，应用前会预览影响范围" : "当前角色只读")}", 8.75f, FontStyle.Regular, Theme.TextMuted));
         }
 
-        var matrix = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, AutoScroll = true, BackColor = Color.White };
+        var matrix = new TableLayoutPanel { Dock = DockStyle.Top, Height = matrixHeight, ColumnCount = 4, BackColor = Color.White, Margin = new Padding(0) };
         matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
-        matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
-        matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+        matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
         matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24));
-        matrix.RowCount = m.Members.Count(x => x.IsActive) + 1;
-        for (int i = 0; i < matrix.RowCount; i++) matrix.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 0 ? 34 : 42));
+        matrix.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+        matrix.RowCount = activeCount + 1;
+        for (int i = 0; i < matrix.RowCount; i++) matrix.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 0 ? headerHeight : rowHeight));
         matrix.Controls.Add(new Label { Text = "#", Font = Theme.Font(8.75f, FontStyle.Bold), ForeColor = Theme.TextSecondary, BackColor = Color.White, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
         matrix.Controls.Add(new Label { Text = "成员", Font = Theme.Font(8.75f, FontStyle.Bold), ForeColor = Theme.TextSecondary, BackColor = Color.White, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 1, 0);
         matrix.Controls.Add(new Label { Text = "访问权限", Font = Theme.Font(8.75f, FontStyle.Bold), ForeColor = Theme.TextSecondary, BackColor = Color.White, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 2, 0);
@@ -274,13 +315,14 @@ public sealed class MembersPage : PageBase
                 matrix.Controls.Add(new Label { Text = row.ToString(), Font = Theme.Font(9f), ForeColor = Theme.TextMuted, BackColor = Color.White, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row);
                 matrix.Controls.Add(new Label { Text = $"{member.DisplayName}（{Formatting.Role(member.Role)}）", Font = Theme.Font(9.25f), ForeColor = Theme.TextPrimary, BackColor = Color.White, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 1, row);
                 var combo = Ui.ComboBox(new[] { "禁止", "只读", "编辑", "管理" }, 120);
-                combo.Dock = DockStyle.Left;
-                combo.Margin = new Padding(0, 6, 0, 4);
+                combo.Location = new Point(0, 10);
                 var current = permission?.GetAccess(member.Id) ?? AccessLevel.Deny;
                 combo.SelectedIndex = (int)current;
                 combo.Enabled = canEdit;
                 _permissionCombos[member.Id] = combo;
-                matrix.Controls.Add(combo, 2, row);
+                var comboCell = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+                comboCell.Controls.Add(combo);
+                matrix.Controls.Add(comboCell, 2, row);
                 var note = member.Role == MemberRole.Master ? "主用户通常保留管理权限" : current switch
                 {
                     AccessLevel.Manage => "可修改该目录权限",
@@ -303,8 +345,10 @@ public sealed class MembersPage : PageBase
         bottom.Controls.Add(apply);
         bottom.Controls.Add(Ui.Label("应用后会按成员账号逐节点重建 NTFS 权限；不复制源机 SID。", 8.5f, FontStyle.Regular, Theme.TextMuted));
 
+        var matrixScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = false, BackColor = Color.White };
+        matrixScroll.Controls.Add(matrix);
         root.Controls.Add(top, 0, 0);
-        root.Controls.Add(matrix, 0, 1);
+        root.Controls.Add(matrixScroll, 0, 1);
         root.Controls.Add(bottom, 0, 2);
         card.Controls.Add(root);
         return card;
@@ -326,6 +370,61 @@ public sealed class MembersPage : PageBase
         dialog.ShowDialog(Host);
     }
 
+    private async Task ApplyShareAccessAsync(string successMessage, string failurePrefix)
+    {
+        string error = string.Empty;
+        bool ok = false;
+        try
+        {
+            if (WindowsProcess.IsAdministrator())
+            {
+                var manifest = Session.Manifest;
+                var actor = Session.ActiveMember;
+                if (manifest is not null && actor is not null)
+                {
+                    RealFixService.Apply(manifest, "network", actor);
+                    Session.Save();
+                    ok = true;
+                }
+            }
+            else
+            {
+                var workspaceRoot = Session.ActiveWorkspaceRoot;
+                ok = await Task.Run(() =>
+                {
+                    var request = new ElevatedRequest
+                    {
+                        Op = "fix",
+                        CheckKeys = new List<string> { "network" },
+                        WorkspaceRoot = workspaceRoot
+                    };
+                    return ElevatedHelper.RunElevated(request, out _, out error);
+                });
+                if (ok && !IsDisposed)
+                {
+                    var updated = Session.Store.Load();
+                    if (updated is not null)
+                    {
+                        var activeId = Session.ActiveMember?.Id;
+                        var active = updated.Members.FirstOrDefault(x => x.Id == activeId && x.IsActive) ?? ManifestService.GetMaster(updated);
+                        Session.SetCluster(updated, active);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            ok = false;
+        }
+        if (IsDisposed) return;
+        if (ok)
+            Host.ShowToast(successMessage, "success");
+        else
+            Host.ShowToast($"{failurePrefix}：{(string.IsNullOrWhiteSpace(error) ? "管理员操作未完成" : error)}；稍后可在“检查与修复”重试。", "warning");
+        Host.RefreshAll();
+    }
+
     private void ApplyPermissions(ClusterManifest m)
     {
         if (_selectedUnitId is null) return;
@@ -343,9 +442,11 @@ public sealed class MembersPage : PageBase
         try
         {
             ManifestService.ApplyPermissionChanges(m, _selectedUnitId, desired, Session.ActiveMember!);
+            m.Settings.SharePermissionsDirty = true;
             Session.Save();
-            Host.ShowToast("权限变更已保存到清单；将在节点同步时重建 NTFS 权限。", "success");
+            Host.ShowToast("权限变更已保存，正在应用到 Windows 共享…", "info");
             Host.RefreshAll();
+            _ = ApplyShareAccessAsync("权限变更已保存并已应用到共享文件夹。", "权限变更已保存，但未能应用到系统");
         }
         catch (Exception ex)
         {

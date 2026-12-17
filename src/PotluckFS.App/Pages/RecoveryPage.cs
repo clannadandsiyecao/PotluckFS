@@ -10,7 +10,7 @@ public sealed class RecoveryPage : PageBase
 {
     public RecoveryPage(AppSession session, MainForm host) : base(session, host) { }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         ClearBlocks();
         var m = Session.Manifest;

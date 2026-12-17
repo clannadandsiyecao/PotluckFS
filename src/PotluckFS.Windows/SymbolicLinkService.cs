@@ -44,6 +44,9 @@ public static class SymbolicLinkService
                 results.Add(new LinkResult(unit.Id, linkPath, string.Empty, false, ex.Message));
             }
         }
+        manifest.LastMappingSyncAt = DateTimeOffset.Now;
+        var localNode = manifest.Nodes.FirstOrDefault(AppPaths.IsLocalNode);
+        if (localNode is not null) localNode.PendingMappings = results.Count(r => !r.Success);
         return results;
     }
 
@@ -71,7 +74,33 @@ public static class SymbolicLinkService
                 }
             }
 
+            if (DesktopShortcutService.IsNetworkPath(targetPath))
+            {
+                try
+                {
+                    Directory.CreateSymbolicLink(linkPath, targetPath);
+                    TryDeleteShortcutSibling(linkPath);
+                    return new LinkResult(unitId, linkPath, targetPath, true, "符号链接已更新。");
+                }
+                catch (Exception ex)
+                {
+                    // 普通用户没有“创建符号链接”特权时，改为创建普通 .lnk 快捷方式；不需要管理员权限或开发者模式。
+                    try
+                    {
+                        var lnkPath = linkPath + ".lnk";
+                        DesktopShortcutService.CreateShortcutFile(lnkPath, targetPath, "PotluckFS 共享入口：" + unitId);
+                        return new LinkResult(unitId, lnkPath, targetPath, true, "已创建快捷方式入口（无需管理员权限）。");
+                    }
+                    catch (Exception shortcutEx)
+                    {
+                        return new LinkResult(unitId, linkPath, targetPath, false,
+                            $"无法创建网络共享入口：{ex.Message}；创建快捷方式也失败：{shortcutEx.Message}");
+                    }
+                }
+            }
+
             Directory.CreateSymbolicLink(linkPath, targetPath);
+            TryDeleteShortcutSibling(linkPath);
             return new LinkResult(unitId, linkPath, targetPath, true, "符号链接已更新。");
         }
         catch (Exception ex)
@@ -83,6 +112,45 @@ public static class SymbolicLinkService
             if (ex is UnauthorizedAccessException)
                 return new LinkResult(unitId, linkPath, targetPath, false, "创建符号链接需要管理员权限或 Windows 开发者模式；目录联接也未成功：" + junctionError);
             return new LinkResult(unitId, linkPath, targetPath, false, ex.Message + "；目录联接也未成功：" + junctionError);
+        }
+    }
+
+    private static void TryDeleteShortcutSibling(string linkPath)
+    {
+        try
+        {
+            var lnk = linkPath + ".lnk";
+            if (File.Exists(lnk)) File.Delete(lnk);
+        }
+        catch { }
+    }
+
+    /// <summary>只删除共享入口处的符号链接/目录联接/自动创建的 .lnk，不进入也不删除真实业务文件夹或其中的文件。</summary>
+    public static LinkResult RemoveLink(string linkPath, string unitId)
+    {
+        try
+        {
+            if (!Directory.Exists(linkPath) && !File.Exists(linkPath))
+            {
+                var lnk = linkPath + ".lnk";
+                if (File.Exists(lnk))
+                {
+                    File.Delete(lnk);
+                    return new LinkResult(unitId, lnk, string.Empty, true, "已移除共享入口快捷方式（实际共享文件未改动）。");
+                }
+                return new LinkResult(unitId, linkPath, string.Empty, true, "入口映射不存在，无需清理。");
+            }
+            var attrs = File.GetAttributes(linkPath);
+            if ((attrs & FileAttributes.ReparsePoint) == 0)
+                return new LinkResult(unitId, linkPath, string.Empty, false, "入口路径是真实目录而非映射，已保留，未删除其中任何文件。");
+            if ((attrs & FileAttributes.Directory) != 0) Directory.Delete(linkPath);
+            else File.Delete(linkPath);
+            TryDeleteShortcutSibling(linkPath);
+            return new LinkResult(unitId, linkPath, string.Empty, true, "已移除入口映射（实际文件夹未改动）。");
+        }
+        catch (Exception ex)
+        {
+            return new LinkResult(unitId, linkPath, string.Empty, false, "移除入口映射失败：" + ex.Message);
         }
     }
 

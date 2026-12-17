@@ -11,17 +11,17 @@ public sealed class DashboardPage : PageBase
 {
     public DashboardPage(AppSession session, MainForm host) : base(session, host) { }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         ClearBlocks();
         var m = Session.Manifest;
         if (m is null) return;
 
-        var checks = m.LastChecks.Count > 0 ? m.LastChecks : HealthCheckService.Evaluate(m);
-        m.LastChecks = checks;
+        var checks = HealthCheckService.Evaluate(m);
 
-        AddBlock(Header("共享概况", $"权威清单 revision {m.Revision} · 最近同步 {Formatting.Time(DateTimeOffset.Now)}",
-            Ui.SecondaryButton("立即同步", 96),
+        var mappingText = m.LastMappingSyncAt is null ? "入口映射尚未刷新" : $"入口映射最近刷新 {Formatting.Time(m.LastMappingSyncAt)}";
+        AddBlock(Header("共享概况", $"权威清单 revision {m.Revision} · {mappingText}",
+            Ui.SecondaryButton("立即修复入口映射", 150),
             Ui.PrimaryButton("检查与修复", 110)), 16);
 
         AddBlock(BuildOverview(m), 14);
@@ -49,7 +49,7 @@ public sealed class DashboardPage : PageBase
 
     private CardPanel BuildOverview(ClusterManifest m)
     {
-        var online = m.Nodes.Count(n => n.IsOnline);
+        var online = m.Nodes.Count(n => n.IsOnline || AppPaths.IsLocalNode(n));
         var activeMembers = m.Members.Count(x => x.IsActive);
         long used = m.Nodes.Sum(n => n.UsedBytes);
         long total = m.Nodes.Sum(n => n.TotalBytes);
@@ -100,41 +100,39 @@ public sealed class DashboardPage : PageBase
     private IEnumerable<Control> BuildAlerts(ClusterManifest m, List<CheckResult> checks)
     {
         var list = new List<Control>();
-        var offlineUnits = m.Units.Where(u => m.Nodes.Any(n => n.Id == u.OwnerNodeId && !n.IsOnline)).ToList();
-        if (offlineUnits.Count > 0)
+        var ignored = new HashSet<string>(m.Settings.IgnoredCheckKeys ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        var localNode = m.Nodes.FirstOrDefault(AppPaths.IsLocalNode);
+        var offlineUnits = m.Units.Where(u => m.Nodes.Any(n => n.Id == u.OwnerNodeId && !n.IsOnline && !AppPaths.IsLocalNode(n))).ToList();
+        if (offlineUnits.Count > 0 && !ignored.Contains("offline-units") && !ignored.Contains("network"))
         {
-            var offlineNode = m.Nodes.First(n => !n.IsOnline);
+            var offlineNode = m.Nodes.First(n => !n.IsOnline && !AppPaths.IsLocalNode(n) && offlineUnits.Any(u => u.OwnerNodeId == n.Id));
             list.Add(AlertCard(CheckSeverity.Warning,
-                $"{offlineNode.Id} 离线，{string.Join("、", offlineUnits.Select(u => u.Name))} 暂不可用",
+                $"{offlineNode.DisplayName} 离线，{string.Join("、", offlineUnits.Select(u => u.Name))} 暂不可用",
                 $"上次在线 {Formatting.Time(offlineNode.LastSeenAt)}；离线期间相关目录不会显示为空目录。",
                 "查看详情", () => Host.Navigate(PageKind.Storage)));
         }
 
-        var pendingNode = m.Nodes.FirstOrDefault(n => n.PendingMappings > 0);
-        if (pendingNode is not null)
+        var networkCheck = checks.FirstOrDefault(c => c.Key == "network");
+        if (networkCheck is { Fixable: true } && !ignored.Contains("network"))
+        {
+            list.Add(AlertCard(networkCheck.Severity,
+                networkCheck.Severity == CheckSeverity.Error ? "本机共享文件夹尚未真正发布" : "共享权限尚未应用到 Windows",
+                networkCheck.Detail,
+                "去修复", () => Host.Navigate(PageKind.Check),
+                "忽略", () => IgnoreDashboardWarning(m, "network")));
+        }
+
+        // 只在共享概况显示真正影响使用的提醒（离线目录、共享发布/权限、入口映射）。
+        // 审计、备份、Windows 环境检查等可选提醒统一收在“检查与修复 → 全部检查项”里，避免首页堆满提醒。
+        // 只提示本机待修复的入口映射；远端电脑的映射由对方电脑自己刷新，主用户无法代修。
+        var pendingNode = localNode is { PendingMappings: > 0 } ? localNode : null;
+        if (pendingNode is not null && !ignored.Contains("mapping"))
         {
             list.Add(AlertCard(CheckSeverity.Warning,
-                $"{pendingNode.Id} 有 {pendingNode.PendingMappings} 个目录映射待同步",
-                "同步只更新统一访问入口映射，不移动文件内容。",
-                "立即同步", DoSync));
-        }
-
-        var auditBad = m.Nodes.Where(n => n.IsOnline && !n.AuditConfigured).ToList();
-        if (auditBad.Count > 0)
-        {
-            list.Add(AlertCard(CheckSeverity.Error,
-                $"{string.Join("、", auditBad.Select(n => n.Id))} 文件夹审核规则缺失",
-                "该电脑上的文件修改可能无法记入操作记录。",
-                "去修复", () => Host.Navigate(PageKind.Check)));
-        }
-
-        var backupCheck = checks.FirstOrDefault(c => c.Key == "backup");
-        if (backupCheck is not null && backupCheck.Severity == CheckSeverity.Error)
-        {
-            list.Add(AlertCard(CheckSeverity.Error, "备份未配置或尚未成功运行", "未配置备份，误删或文件损坏无法恢复。", "去配置", () =>
-            {
-                Host.Navigate(PageKind.Recovery);
-            }));
+                $"{pendingNode.DisplayName} 有 {pendingNode.PendingMappings} 个入口映射未更新",
+                "仅影响本机统一访问入口快捷方式；共享文件内容仍是同一份，不会复制或改动文件。",
+                "立即修复入口映射", DoSync,
+                "忽略", () => IgnoreDashboardWarning(m, "mapping")));
         }
 
         if (m.Settings.TrayAutoStart == false && !m.Settings.TrayPromptDismissed && Session.ActiveMember?.Role == MemberRole.Master)
@@ -160,13 +158,14 @@ public sealed class DashboardPage : PageBase
         var activeMembers = m.Members.Count(x => x.IsActive);
         var deputies = ManifestService.CountActiveDeputies(m);
         var protectedBytes = m.Units.Where(u => u.Protection == ProtectionStatus.Protected).Sum(u => u.SizeBytes);
-        var pending = m.Nodes.Sum(n => n.PendingMappings);
+        var pending = m.Nodes.Where(AppPaths.IsLocalNode).Sum(n => n.PendingMappings);
         var backupText = m.Backup.Enabled && m.Backup.LastSuccessAt is not null ? Formatting.Time(m.Backup.LastSuccessAt) : "未配置";
 
         table.Controls.Add(StatCard("成员", activeMembers.ToString(), $"副管理员 {deputies}/2", Theme.Primary), 0, 0);
         table.Controls.Add(StatCard("存储单元", m.Units.Count.ToString(), $"{m.Units.Count(u => u.Protection != ProtectionStatus.Protected)} 个需关注备份", Theme.Secondary), 1, 0);
         table.Controls.Add(StatCard("已保护数据", Formatting.Bytes(protectedBytes), $"最近备份 {backupText}", Theme.Success), 2, 0);
-        table.Controls.Add(StatCard("待同步映射", pending.ToString(), pending == 0 ? "所有在线节点一致" : "建议立即同步", pending == 0 ? Theme.Success : Theme.Warning), 3, 0);
+        var pendingHint = pending > 0 ? "建议修复入口映射" : (m.LastMappingSyncAt is null ? "尚未刷新入口映射" : "本机入口无待修复项");
+        table.Controls.Add(StatCard("待修复入口", pending.ToString(), pendingHint, pending == 0 ? Theme.Success : Theme.Warning), 3, 0);
         return new Panel { Height = 124, BackColor = Color.Transparent, Padding = new Padding(0), Controls = { table } };
     }
 
@@ -218,7 +217,7 @@ public sealed class DashboardPage : PageBase
     {
         var card = new CardPanel { Height = 86, Padding = new Padding(18, 14, 18, 12) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Color.White };
-        var sync = Ui.SecondaryButton("立即同步映射", 128);
+        var sync = Ui.SecondaryButton("立即修复入口映射", 150);
         sync.Click += (_, _) => DoSync();
         var backup = Ui.SecondaryButton("立即备份", 104);
         backup.Click += async (_, _) => await DoBackup();
@@ -226,9 +225,12 @@ public sealed class DashboardPage : PageBase
         open.Click += (_, _) => OpenEntry(m);
         var export = Ui.SecondaryButton("导出配置", 104);
         export.Click += (_, _) => ExportConfig(m);
+        var shortcut = Ui.SecondaryButton("桌面快捷方式", 128);
+        shortcut.Click += (_, _) => CreateDesktopShortcut(m);
         flow.Controls.Add(sync);
         flow.Controls.Add(backup);
         flow.Controls.Add(open);
+        flow.Controls.Add(shortcut);
         flow.Controls.Add(export);
         card.Controls.Add(flow);
         return card;
@@ -250,12 +252,11 @@ public sealed class DashboardPage : PageBase
         var m = Session.Manifest;
         if (m is null) return;
         var links = SymbolicLinkService.ApplyAll(m);
-        foreach (var node in m.Nodes.Where(n => n.IsOnline)) node.PendingMappings = 0;
         if (Session.ActiveMember is not null)
-            ManifestService.AddLog(m, Session.ActiveMember, "同步目录映射", m.ShareName, "成功", $"更新 {links.Count(l => l.Success)}/{links.Count} 个入口");
+            ManifestService.AddLog(m, Session.ActiveMember, "刷新入口映射", m.ShareName, "成功", $"更新 {links.Count(l => l.Success)}/{links.Count} 个入口");
         Session.Save();
         var failed = links.Count(l => !l.Success);
-        Host.ShowToast(failed == 0 ? "目录映射已同步。" : $"清单已同步；{failed} 个符号链接需要管理员权限。", failed == 0 ? "success" : "warning");
+        Host.ShowToast(failed == 0 ? $"入口映射已刷新：{links.Count} 个入口可用。" : $"入口映射已刷新；{failed} 个入口未更新，请查看“检查与修复”。", failed == 0 ? "success" : "warning");
         Host.RefreshAll();
     }
 
@@ -285,6 +286,33 @@ public sealed class DashboardPage : PageBase
         catch (Exception ex)
         {
             Host.ShowToast("无法打开统一访问入口：" + ex.Message, "danger");
+        }
+    }
+
+    private void IgnoreDashboardWarning(ClusterManifest m, string key)
+    {
+        if (!m.Settings.IgnoredCheckKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+            m.Settings.IgnoredCheckKeys.Add(key);
+        Session.Save();
+        Host.ShowToast("已忽略该提醒，可在“检查与修复”底部恢复。", "info");
+        Host.RefreshAll();
+    }
+
+    private void CreateDesktopShortcut(ClusterManifest m)
+    {
+        try
+        {
+            var entry = string.IsNullOrWhiteSpace(m.LocalEntryPath)
+                ? Path.Combine(AppPaths.EntryRoot, m.ShareName)
+                : m.LocalEntryPath;
+            m.LocalEntryPath = entry;
+            var lnk = DesktopShortcutService.CreateForShare(DesktopShortcutService.ResolveShortcutName(m), DesktopShortcutService.ResolveShareTarget(m, entry));
+            Session.Save();
+            Host.ShowToast($"已在桌面创建快捷方式：{Path.GetFileName(lnk)}", "success");
+        }
+        catch (Exception ex)
+        {
+            Host.ShowToast("创建桌面快捷方式失败：" + ex.Message, "danger");
         }
     }
 

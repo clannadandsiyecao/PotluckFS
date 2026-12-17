@@ -23,7 +23,7 @@ public sealed class AuditPage : PageBase
 
     public AuditPage(AppSession session, MainForm host) : base(session, host) { }
 
-    public override void RefreshData()
+    protected override void BuildData()
     {
         ClearBlocks();
         var m = Session.Manifest;
