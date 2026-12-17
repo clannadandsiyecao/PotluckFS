@@ -31,9 +31,9 @@ Write-Output 'created'
         // 以真实探测结果为准：/set 失败或 /get 未显示成功/失败均启用就返回失败，避免假成功。
         var script = @"
 $ErrorActionPreference = 'Continue'
-auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null
+auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Output 'auditpol set failed'; exit 1 }
-$out = auditpol /get /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' | Out-String
+$out = auditpol /get /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' | Out-String
 if ($out -notmatch 'Success|成功') { Write-Output $out; exit 1 }
 Write-Output $out
 ";

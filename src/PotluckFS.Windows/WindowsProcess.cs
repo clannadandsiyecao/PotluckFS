@@ -80,11 +80,14 @@ public static class WindowsProcess
 
     public static CommandResult RunPowerShell(string script, int timeoutMs = 120000)
     {
+        // Windows PowerShell 5.1 从 stdin 读取脚本时按控制台代码页解码，中文会乱码；
+        // 改为 UTF-16LE + Base64 的 -EncodedCommand，并强制子进程用 UTF-8 输出，保证中文判断与报错可读。
+        var prelude = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n$OutputEncoding = [System.Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n";
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(prelude + script));
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -",
-            RedirectStandardInput = true,
+            Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -96,11 +99,6 @@ public static class WindowsProcess
         {
             using var process = new Process { StartInfo = psi };
             process.Start();
-            using (var writer = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)))
-            {
-                writer.Write(script);
-                writer.Flush();
-            }
             var stdoutTask = process.StandardOutput.ReadToEndAsync();
             var stderrTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(timeoutMs))

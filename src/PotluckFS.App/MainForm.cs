@@ -88,7 +88,7 @@ public sealed class MainForm : Form
         };
         settingsButton.Click += (_, _) => OpenSettings();
         bottom.Controls.Add(settingsButton);
-        bottom.Controls.Add(new Label { Text = "v0.2.2 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
+        bottom.Controls.Add(new Label { Text = "v0.2.3 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
         bottom.Controls.Add(new Label { Text = "文件默认只存一份", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 78) });
 
         _navPanel = new FlowLayoutPanel

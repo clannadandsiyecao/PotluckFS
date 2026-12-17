@@ -8,7 +8,7 @@
 
 PotluckFS 不把所有文件塞进某一台“服务器”的硬盘，而是把文件夹分散存放在各成员电脑上，再通过统一入口、Windows 共享、NTFS 权限、目录映射、操作记录、备份与安全迁移，让一组人像使用同一个共享盘一样协作。
 
-> 当前版本：**v0.2.2**。在 v0.2.0 基础上强化了迁移、备份、恢复与修复的安全语义，并打通“创建共享 → 导出加入配置包 → 其他电脑加入”的主链路。
+> 当前版本：**v0.2.3**。在 v0.2.0 基础上强化了迁移、备份、恢复与修复的安全语义，并打通“创建共享 → 导出加入配置包 → 其他电脑加入”的主链路。
 
 ---
 
@@ -120,8 +120,8 @@ dotnet publish src/PotluckFS.App/PotluckFS.App.csproj -c Release -r win-x64 `
   -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 ```
 
-- `PotluckFS-v0.2.2-win-x64-Setup.exe`：双击安装的安装包，安装到当前用户目录并创建桌面 / 开始菜单快捷方式，可在 Windows“已安装的应用”中卸载。
-- `PotluckFS-v0.2.2-win-x64-portable.zip`：免安装便携版，解压后直接运行 `PotluckFS.exe`。
+- `PotluckFS-v0.2.3-win-x64-Setup.exe`：双击安装的安装包，安装到当前用户目录并创建桌面 / 开始菜单快捷方式，可在 Windows“已安装的应用”中卸载。
+- `PotluckFS-v0.2.3-win-x64-portable.zip`：免安装便携版，解压后直接运行 `PotluckFS.exe`。
 
 安装包不包含数字签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，选择“更多信息 → 仍要运行”即可。
 
