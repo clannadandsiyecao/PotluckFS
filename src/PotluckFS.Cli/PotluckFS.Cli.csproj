@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <RootNamespace>PotluckFS.Cli</RootNamespace>
+    <AssemblyName>PotluckFS.Cli</AssemblyName>
+    <Version>0.2.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PotluckFS.Core\PotluckFS.Core.csproj" />
+    <ProjectReference Include="..\PotluckFS.Windows\PotluckFS.Windows.csproj" />
+  </ItemGroup>
+
+</Project>

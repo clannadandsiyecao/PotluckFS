@@ -1,0 +1,41 @@
+# Build results
+bin/
+obj/
+artifacts/
+publish/
+out/
+
+# User-specific files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+*.DotSettings.user
+
+# Test / coverage
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs / temporary
+*.log
+*.tmp
+*.bak
+*.swp
+
+# Package outputs
+*.nupkg
+*.snupkg
+
+# Local runtime data
+PotluckFS-Data/
+.potluckfs/

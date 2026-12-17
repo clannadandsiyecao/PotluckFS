@@ -1,0 +1,57 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{B558DE4F-961D-41E4-9F40-53DF3A781F7A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PotluckFS.Windows", "src\PotluckFS.Windows\PotluckFS.Windows.csproj", "{53C243F3-612E-4D93-8049-269BD23BB17D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PotluckFS.App", "src\PotluckFS.App\PotluckFS.App.csproj", "{5E9E14D6-1B0C-400F-ABF8-7802DC72A592}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PotluckFS.Cli", "src\PotluckFS.Cli\PotluckFS.Cli.csproj", "{6555518E-8578-4413-B093-61882F9585A2}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PotluckFS.Core", "src\PotluckFS.Core\PotluckFS.Core.csproj", "{0A7FE4F4-4484-48D1-AB28-110D73C62074}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{7451B6F9-103C-42D6-BE96-78FAFD099035}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PotluckFS.Core.Tests", "tests\PotluckFS.Core.Tests\PotluckFS.Core.Tests.csproj", "{E1FA5815-5128-4606-8999-8E8B56EBDCB2}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{53C243F3-612E-4D93-8049-269BD23BB17D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{53C243F3-612E-4D93-8049-269BD23BB17D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{53C243F3-612E-4D93-8049-269BD23BB17D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{53C243F3-612E-4D93-8049-269BD23BB17D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5E9E14D6-1B0C-400F-ABF8-7802DC72A592}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5E9E14D6-1B0C-400F-ABF8-7802DC72A592}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5E9E14D6-1B0C-400F-ABF8-7802DC72A592}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5E9E14D6-1B0C-400F-ABF8-7802DC72A592}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6555518E-8578-4413-B093-61882F9585A2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6555518E-8578-4413-B093-61882F9585A2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6555518E-8578-4413-B093-61882F9585A2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6555518E-8578-4413-B093-61882F9585A2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0A7FE4F4-4484-48D1-AB28-110D73C62074}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0A7FE4F4-4484-48D1-AB28-110D73C62074}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0A7FE4F4-4484-48D1-AB28-110D73C62074}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0A7FE4F4-4484-48D1-AB28-110D73C62074}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E1FA5815-5128-4606-8999-8E8B56EBDCB2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E1FA5815-5128-4606-8999-8E8B56EBDCB2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E1FA5815-5128-4606-8999-8E8B56EBDCB2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E1FA5815-5128-4606-8999-8E8B56EBDCB2}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{53C243F3-612E-4D93-8049-269BD23BB17D} = {B558DE4F-961D-41E4-9F40-53DF3A781F7A}
+		{5E9E14D6-1B0C-400F-ABF8-7802DC72A592} = {B558DE4F-961D-41E4-9F40-53DF3A781F7A}
+		{6555518E-8578-4413-B093-61882F9585A2} = {B558DE4F-961D-41E4-9F40-53DF3A781F7A}
+		{0A7FE4F4-4484-48D1-AB28-110D73C62074} = {B558DE4F-961D-41E4-9F40-53DF3A781F7A}
+		{E1FA5815-5128-4606-8999-8E8B56EBDCB2} = {7451B6F9-103C-42D6-BE96-78FAFD099035}
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <RootNamespace>PotluckFS.App</RootNamespace>
+    <AssemblyName>PotluckFS</AssemblyName>
+    <ApplicationIcon>Assets\potluckfs.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.2.0</Version>
+    <AssemblyTitle>PotluckFS</AssemblyTitle>
+    <Product>PotluckFS</Product>
+    <Description>PotluckFS 局域网共享文件夹管理工具</Description>
+    <Company>PotluckFS</Company>
+    <Copyright>Copyright (c) 2026 PotluckFS contributors</Copyright>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PotluckFS.Core\PotluckFS.Core.csproj" />
+    <ProjectReference Include="..\PotluckFS.Windows\PotluckFS.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\assets\brand\potluckfs-icon-concept-a.png" Link="Assets\potluckfs-icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\assets\brand\potluckfs-logo-horizontal.png" Link="Assets\potluckfs-logo-horizontal.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

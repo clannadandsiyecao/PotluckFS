@@ -1,0 +1,40 @@
+name: build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore PotluckFS.sln
+
+      - name: Build
+        run: dotnet build PotluckFS.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test tests/PotluckFS.Core.Tests/PotluckFS.Core.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: CLI smoke (isolated data root)
+        shell: pwsh
+        run: |
+          $env:POTLUCKFS_DATA_ROOT = Join-Path $env:RUNNER_TEMP "PotluckFS-CI"
+          $cli = "src/PotluckFS.Cli/bin/Release/net8.0-windows/PotluckFS.Cli.exe"
+          & $cli demo
+          & $cli status
+          & $cli check
+          & $cli backup
+          & $cli audit-archive
+          & $cli export-config (Join-Path $env:RUNNER_TEMP "PotluckFS-CI/config.json")
