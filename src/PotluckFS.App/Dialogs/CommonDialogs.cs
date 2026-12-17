@@ -408,7 +408,7 @@ public sealed class SettingsDialog : BaseDialog
         configCard.Controls.Add(configStack);
         stack.Controls.Add(configCard);
 
-        var about = Ui.Label("PotluckFS v0.2.1 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        var about = Ui.Label("PotluckFS v0.2.2 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
         about.Margin = new Padding(2, 12, 0, 0);
         stack.Controls.Add(about);
         ContentArea.Controls.Add(stack);

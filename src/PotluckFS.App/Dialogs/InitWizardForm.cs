@@ -505,6 +505,20 @@ public sealed class InitWizardForm : Form
             return;
         }
 
+        if (_step == 3 && !_registerTasks.Checked)
+        {
+            var auditSelected = _auditDelete.Checked || _auditWrite.Checked || _auditPermission.Checked || _readAudit.Checked;
+            if (_backupEnabled.Checked || (_auditArchiveEnabled.Checked && auditSelected))
+            {
+                var choice = MessageBox.Show(this,
+                    "已启用定时备份或操作记录归档，但尚未勾选“在本机注册计划任务”。\n\n" +
+                    "不注册计划任务时，创建后不会自动定时备份或归档（本次创建会先执行一次备份并校验）。\n\n" +
+                    "点击“是”：勾选注册计划任务并继续；\n点击“否”：不注册并继续。",
+                    "计划任务未勾选", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (choice == DialogResult.Yes) _registerTasks.Checked = true;
+            }
+        }
+
         if (_step == 2)
         {
             var parseError = ValidateMemberLines(out _);
@@ -674,7 +688,7 @@ public sealed class InitWizardForm : Form
 
         var auditSelected = _auditDelete.Checked || _auditWrite.Checked || _auditPermission.Checked || _readAudit.Checked;
         manifest.Settings.EnableReadAudit = _readAudit.Checked;
-        manifest.Settings.AuditArchiveEnabled = _auditArchiveEnabled.Checked && auditSelected;
+        manifest.Settings.AuditArchiveEnabled = _auditArchiveEnabled.Checked && auditSelected && _registerTasks.Checked;
         manifest.Settings.AuditConfigured = false;
         manifest.Settings.TrayAutoStart = false;
         manifest.Settings.AuditArchivePath = Path.Combine(AppPaths.DataRoot, "audit-archive");

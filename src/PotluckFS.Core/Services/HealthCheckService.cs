@@ -12,17 +12,27 @@ public static class HealthCheckService
         // 1. 网络与共享
         var offlineNodes = manifest.Nodes.Where(n => !n.IsOnline).ToList();
         var onlineNodes = manifest.Nodes.Where(n => n.IsOnline).ToList();
+        var localNode = manifest.Nodes.FirstOrDefault(n => AppPaths.IsLocalNode(n));
+        var unpublished = localNode is null
+            ? new List<StorageUnit>()
+            : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id && string.IsNullOrWhiteSpace(u.ShareName)).ToList();
+        var shareMissing = unpublished.Count > 0;
         checks.Add(new CheckResult
         {
             Key = "network",
             Category = "网络与共享",
-            Severity = offlineNodes.Count == 0 ? CheckSeverity.Ok : CheckSeverity.Warning,
+            Severity = shareMissing ? CheckSeverity.Error : (offlineNodes.Count == 0 ? CheckSeverity.Ok : CheckSeverity.Warning),
             Title = "网络与共享",
-            Detail = offlineNodes.Count == 0
-                ? $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录，未实时探测网络位置），共享“{manifest.ShareName}”计划正常"
-                : $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录）；{string.Join("、", offlineNodes.Select(n => n.Id))} 离线，相关目录暂不可用",
-            Fixable = false,
-            Suggestion = offlineNodes.Count == 0 ? string.Empty : "确认离线电脑是否开机并连接局域网；离线期间其存放的目录会显示暂不可用。",
+            Detail = shareMissing
+                ? $"本机文件夹尚未发布 SMB 共享：{string.Join("、", unpublished.Select(u => u.LogicalPath))}；其他电脑暂时无法访问"
+                : offlineNodes.Count == 0
+                    ? $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录，未实时探测网络位置），共享“{manifest.ShareName}”计划正常"
+                    : $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录）；{string.Join("、", offlineNodes.Select(n => n.Id))} 离线，相关目录暂不可用",
+            Fixable = shareMissing,
+            FixAction = shareMissing ? "fix-share" : string.Empty,
+            Suggestion = shareMissing
+                ? "修复会在本机发布实际存储文件夹的 SMB 共享（需要管理员权限），不会共享整个磁盘或修改业务文件。"
+                : (offlineNodes.Count == 0 ? string.Empty : "确认离线电脑是否开机并连接局域网；离线期间其存放的目录会显示暂不可用。"),
             CheckedAt = now
         });
 
@@ -115,7 +125,9 @@ public static class HealthCheckService
             Title = "计划任务",
             Detail = taskBad.Count == 0
                 ? "目录映射同步、备份任务状态正常"
-                : $"{string.Join("、", taskBad.Select(n => n.Id))} 存在异常的计划任务",
+                : taskBad.All(n => !n.SyncTaskOk && !n.BackupTaskOk)
+                    ? $"{string.Join("、", taskBad.Select(n => n.Id))} 尚未注册计划任务（同步/备份不会自动运行）"
+                    : $"{string.Join("、", taskBad.Select(n => n.Id))} 计划任务未完整注册或状态异常",
             Fixable = taskBad.Count > 0,
             FixAction = "fix-tasks",
             Suggestion = "重新注册只包含同步/备份/归档子命令的 Windows 计划任务，不常驻后台。",

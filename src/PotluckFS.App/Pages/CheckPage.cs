@@ -158,6 +158,7 @@ public sealed class CheckPage : PageBase
         }
         var actionDescription = check.FixAction switch
         {
+            "fix-share" => "将在本机把实际登记的共享文件夹发布为 SMB 共享（需要管理员权限；不会共享整个磁盘或修改业务文件），并按实际结果显示成败。",
             "fix-mapping" => "将重新同步本机的统一访问入口映射（不改动业务文件），并按实际结果显示成败。",
             "fix-audit" => "将尝试在本机启用文件系统审核策略并重建本机存放目录的 SACL（需要管理员权限；失败会如实提示）。",
             "fix-tasks" => "将在本机注册同步任务；备份/归档任务仅在已启用对应功能时注册（需要相应权限；失败会如实提示）。",

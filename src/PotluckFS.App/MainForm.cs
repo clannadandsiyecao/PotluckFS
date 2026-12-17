@@ -88,7 +88,7 @@ public sealed class MainForm : Form
         };
         settingsButton.Click += (_, _) => OpenSettings();
         bottom.Controls.Add(settingsButton);
-        bottom.Controls.Add(new Label { Text = "v0.2.1 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
+        bottom.Controls.Add(new Label { Text = "v0.2.2 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
         bottom.Controls.Add(new Label { Text = "文件默认只存一份", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 78) });
 
         _navPanel = new FlowLayoutPanel
@@ -378,22 +378,66 @@ public sealed class MainForm : Form
             : $"当前使用者已设为 {target.DisplayName}（{Formatting.Role(target.Role)}）。", "info");
     }
 
-    public void OpenInitWizard()
+    public async void OpenInitWizard()
     {
         if (_session.ManifestCorrupted)
         {
             ShowToast("配置文件存在但无法解析，为避免覆盖原数据，暂不能新建共享。请先人工备份/修复原配置。", "danger");
             return;
         }
+        if (!WindowsProcess.IsAdministrator())
+        {
+            var choice = MessageBox.Show(this,
+                "创建共享需要管理员权限（用于发布文件夹 SMB 共享、配置 NTFS 权限与审核策略、注册计划任务）。\n\n" +
+                "如果不用管理员身份创建，其他电脑将无法访问本机共享，检查页也会出现无法修复的问题。\n\n" +
+                "是否以管理员身份重新启动 PotluckFS？",
+                "需要管理员权限", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (choice == DialogResult.Yes)
+            {
+                try
+                {
+                    var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+                    Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true, Verb = "runas" });
+                    Application.Exit();
+                }
+                catch (Exception ex)
+                {
+                    ShowToast("未获得管理员权限：" + ex.Message, "warning");
+                }
+            }
+            return;
+        }
         using var wizard = new InitWizardForm();
         if (wizard.ShowDialog(this) != DialogResult.OK || wizard.CreatedManifest is null) return;
-        _session.SetCluster(wizard.CreatedManifest, wizard.CreatedMaster);
+        var manifest = wizard.CreatedManifest;
+        _session.SetCluster(manifest, wizard.CreatedMaster);
         _currentPage = PageKind.Dashboard;
         Navigate(PageKind.Dashboard);
-        if (!wizard.CreatedManifest.Backup.Enabled)
+        if (!manifest.Backup.Enabled)
+        {
             ShowToast("共享已创建。备份已跳过：请尽快在“文件恢复中心”配置备份。", "warning");
-        else
-            ShowToast("共享已创建，可以开始使用。", "success");
+            return;
+        }
+        ShowToast("共享已创建，正在执行首次备份并校验…", "success");
+        Cursor = Cursors.WaitCursor;
+        try
+        {
+            var backup = await BackupService.RunBackupAsync(manifest, _session.Store, wizard.CreatedMaster);
+            _session.Save();
+            if (backup.Success)
+                ShowToast("共享已创建，首次备份完成并已逐文件校验。", "success");
+            else
+                ShowToast("共享已创建，但首次备份未完成：" + backup.Message, "warning");
+        }
+        catch (Exception ex)
+        {
+            _session.Save();
+            ShowToast("共享已创建，但首次备份失败：" + ex.Message, "warning");
+        }
+        finally
+        {
+            Cursor = Cursors.Default;
+        }
     }
 
     public void OpenJoinWizard()

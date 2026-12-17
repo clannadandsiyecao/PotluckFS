@@ -19,6 +19,41 @@ public static class RealFixService
 
         switch (checkKey)
         {
+            case "network":
+            {
+                var localUnits = localNode is null
+                    ? new List<StorageUnit>()
+                    : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id).ToList();
+                if (!WindowsProcess.IsAdministrator())
+                {
+                    ManifestService.AddLog(manifest, actor, "发布文件夹共享", "本机", "失败", "需要管理员权限发布 SMB 共享");
+                    break;
+                }
+                var master = ManifestService.GetMaster(manifest);
+                var account = string.IsNullOrWhiteSpace(master?.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master!.WindowsAccount;
+                var details = new List<string>();
+                bool allPublished = localUnits.Count > 0;
+                foreach (var unit in localUnits)
+                {
+                    var publishName = string.IsNullOrWhiteSpace(unit.ShareName) ? $"PotluckFS-{unit.Id}" : unit.ShareName;
+                    var dir = AppPaths.ResolveUnitPath(manifest, unit);
+                    var share = SecurityService.ConfigureSmbShare(publishName, dir, account);
+                    if (share.Success)
+                    {
+                        unit.ShareName = publishName;
+                        details.Add($"{unit.LogicalPath}：已发布为 \\\\{Environment.MachineName}\\{publishName}");
+                    }
+                    else
+                    {
+                        allPublished = false;
+                        details.Add($"{unit.LogicalPath}：{share.Detail}");
+                    }
+                }
+                ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode?.DisplayName ?? Environment.MachineName,
+                    allPublished ? "成功" : "失败",
+                    allPublished ? string.Join("；", details) : $"仅完成本机可验证部分：{string.Join("；", details)}");
+                break;
+            }
             case "mapping":
             {
                 var links = SymbolicLinkService.ApplyAll(manifest);
@@ -55,7 +90,7 @@ public static class RealFixService
                     messages.Add($"{unit.LogicalPath}：{(audit.Success ? "SACL 已重建" : audit.Detail)}");
                 }
                 if (localNode is not null) localNode.AuditConfigured = allOk;
-                manifest.Settings.AuditConfigured = allOk && manifest.Settings.AuditConfigured;
+                manifest.Settings.AuditConfigured = allOk && manifest.Nodes.Where(n => n.IsOnline).All(n => n.AuditConfigured);
                 ManifestService.AddLog(manifest, actor, "修复审计配置", localNode?.DisplayName ?? Environment.MachineName,
                     allOk ? "成功" : "失败",
                     allOk ? "审核策略已启用；" + string.Join("；", messages) : $"仅完成本机可验证部分：{string.Join("；", messages)}（其他电脑需在各节点管理员身份下分别修复）");
