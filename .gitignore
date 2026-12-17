@@ -39,3 +39,5 @@ desktop.ini
 # Local runtime data
 PotluckFS-Data/
 .potluckfs/
+release/
+

@@ -108,11 +108,35 @@ dotnet run --project src/PotluckFS.App -- --demo
 
 演示模式右上角可切换不同成员身份，体验主用户、副管理员、普通成员的权限差异。
 
-### 发布单文件 Windows 程序
+### 发布与分发 Windows 安装包
+
+日常 `dotnet build` 生成的 `bin\Release\...\PotluckFS.exe` 依赖本机安装 .NET 8，只适合开发调试，不适合直接发给别人。
+
+面向普通用户请生成以下两种产物（输出到 `release\`，该目录不提交 Git）：
 
 ```powershell
-dotnet publish src/PotluckFS.App/PotluckFS.App.csproj -c Release -r win-x64 --self-contained true
+dotnet publish src/PotluckFS.App/PotluckFS.App.csproj -c Release -r win-x64 `
+  --self-contained true -p:PublishSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 ```
+
+- `PotluckFS-v0.2.0-win-x64-Setup.exe`：双击安装的安装包，安装到当前用户目录并创建桌面 / 开始菜单快捷方式，可在 Windows“已安装的应用”中卸载。
+- `PotluckFS-v0.2.0-win-x64-portable.zip`：免安装便携版，解压后直接运行 `PotluckFS.exe`。
+
+安装包不包含数字签名，首次运行时 Windows SmartScreen 可能提示“未知发布者”，选择“更多信息 → 仍要运行”即可。
+
+### 上传到 GitHub
+
+在 GitHub 新建一个空仓库（不要勾选初始化 README、.gitignore、License），然后在本地执行：
+
+```powershell
+cd PotluckFS-Desktop
+git remote add origin https://github.com/<你的用户名>/<仓库名>.git
+git branch -M main
+git push -u origin main
+```
+
+首次推送会弹出浏览器登录。仓库只提交源码与文档；`Setup.exe` 超过 GitHub 普通文件 100 MB 限制，请在本仓库的 **Releases → Draft a new release** 中作为 Release 附件上传，而不是提交到源码里。
 
 ### 命令行工具
 
