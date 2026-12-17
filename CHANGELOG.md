@@ -15,4 +15,4 @@
 - 主用户可任命最多 2 名副管理员
 - 核心单元测试 19 项
 - 品牌资产：应用图标、多尺寸 ICO、横版 Logo
-- 工程文档、MIT 许可证、GitHub Actions 构建工作流
+- 项目文档、MIT 许可证、GitHub Actions 构建工作流

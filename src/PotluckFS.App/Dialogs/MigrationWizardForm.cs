@@ -266,7 +266,7 @@ public sealed class MigrationWizardForm : Form
             lines.Add(_target is not null && _target.FreeBytes >= (_unit.SizeBytes) ? "✓ 目标电脑空间充足（按逻辑大小预估）" : "✕ 目标电脑空间不足");
         }
         lines.Add("• 校验方式：逐文件校验（完整 SHA-256 或快速）；校验不一致立即中止并保留源数据");
-        lines.Add("• 写入保护：迁移开始前锁定源存储单元并检测占用文件；失败保留原文件与原映射");
+        lines.Add("• 写入保护：迁移开始前锁定源存储单元并检查占用文件；失败保留原文件与原映射");
         lines.Add("• 权限与审计：目标目录按成员身份重建 ACL/SACL，不照抄源机 SID（需管理员权限）");
         lines.Add("• 映射更新：权威清单版本 +1 → 各电脑同步本地符号链接；离线电脑上线后补齐");
         _preflightLabel.Text = string.Join("\n", lines);

@@ -75,15 +75,15 @@ public class ManifestServiceTests
             [m.Members.First(x => x.DisplayName == "carol").Id] = AccessLevel.Edit,
             [m.Members.First(x => x.DisplayName == "dave").Id] = AccessLevel.ReadOnly
         };
-        var changes = ManifestService.PreviewPermissions(m, "u-photos", desired);
+        var changes = ManifestService.PreviewPermissions(m, "u-media", desired);
         Assert.Single(changes);
         Assert.Equal("bob", changes[0].MemberName);
         Assert.Equal(AccessLevel.Manage, changes[0].OldAccess);
         Assert.Equal(AccessLevel.ReadOnly, changes[0].NewAccess);
 
-        ManifestService.ApplyPermissionChanges(m, "u-photos", desired, ManifestService.GetMaster(m)!);
-        Assert.Empty(ManifestService.PreviewPermissions(m, "u-photos", desired));
-        Assert.Equal(AccessLevel.ReadOnly, m.Permissions.First(p => p.UnitId == "u-photos").GetAccess(bob.Id));
+        ManifestService.ApplyPermissionChanges(m, "u-media", desired, ManifestService.GetMaster(m)!);
+        Assert.Empty(ManifestService.PreviewPermissions(m, "u-media", desired));
+        Assert.Equal(AccessLevel.ReadOnly, m.Permissions.First(p => p.UnitId == "u-media").GetAccess(bob.Id));
     }
 
     [Fact]
@@ -91,10 +91,10 @@ public class ManifestServiceTests
     {
         var m = NewManifest();
         var alice = ManifestService.GetMaster(m)!;
-        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-photos", "pc-b", true, 0, alice));
-        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-photos", "pc-c", true, 0, alice));
-        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-photos", "pc-d", true, 12, alice));
-        var record = ManifestService.BeginMigration(m, "u-photos", "pc-d", true, 24, alice);
+        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-media", "pc-b", true, 0, alice));
+        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-media", "pc-c", true, 0, alice));
+        Assert.Throws<InvalidOperationException>(() => ManifestService.BeginMigration(m, "u-media", "pc-d", true, 12, alice));
+        var record = ManifestService.BeginMigration(m, "u-media", "pc-d", true, 24, alice);
         Assert.Equal(24, record.RetainHours);
         Assert.Equal(MigrationState.Draft, record.State);
     }
@@ -103,7 +103,7 @@ public class ManifestServiceTests
     public void CommitUnitOwner_UpdatesOwnerGenerationAndNodeUsage()
     {
         var m = NewManifest();
-        var unit = m.Units.First(u => u.Id == "u-photos");
+        var unit = m.Units.First(u => u.Id == "u-media");
         var source = m.Nodes.First(n => n.Id == "pc-b");
         var target = m.Nodes.First(n => n.Id == "pc-d");
         long oldSourceUsed = source.UsedBytes;
@@ -152,8 +152,8 @@ public class ManifestServiceTests
         Assert.Equal("删除", dave[0].Operation);
         var csv = AuditQueryService.ExportCsv(dave);
         Assert.Contains("时间,成员,账号", csv);
-        Assert.Contains("原始记录.xlsx", csv);
-        var search = AuditQueryService.Query(m.AuditEvents, keyword: "示例照片-01", confidence: "确定");
+        Assert.Contains("数据表格.xlsx", csv);
+        var search = AuditQueryService.Query(m.AuditEvents, keyword: "示例图片-01", confidence: "确定");
         Assert.NotEmpty(search);
     }
 

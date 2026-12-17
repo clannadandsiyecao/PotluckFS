@@ -62,27 +62,27 @@ public static class DemoData
 
         manifest.Units = new List<StorageUnit>
         {
-            new() { Id = "u-photos", LogicalPath = "2026项目/示范项目/现场照片", OwnerNodeId = "pc-b", SizeBytes = 200L * 1024 * 1024 * 1024, FileCount = 12568, Generation = 3, LastBackupAt = todayTwoAm, UnbackedUpChanges = 0 },
-            new() { Id = "u-reports", LogicalPath = "2026项目/示范项目/检测报告", OwnerNodeId = "pc-a", SizeBytes = 12L * 1024 * 1024 * 1024, FileCount = 86, Generation = 2, LastBackupAt = yesterdayTwoAm, UnbackedUpChanges = 3 },
-            new() { Id = "u-standards", LogicalPath = "标准规范", OwnerNodeId = "pc-a", SizeBytes = 30L * 1024 * 1024 * 1024, FileCount = 210, Generation = 1, LastBackupAt = null, UnbackedUpChanges = 0 },
+            new() { Id = "u-media", LogicalPath = "示例项目/图片素材", OwnerNodeId = "pc-b", SizeBytes = 200L * 1024 * 1024 * 1024, FileCount = 12568, Generation = 3, LastBackupAt = todayTwoAm, UnbackedUpChanges = 0 },
+            new() { Id = "u-docs", LogicalPath = "示例项目/文档稿件", OwnerNodeId = "pc-a", SizeBytes = 12L * 1024 * 1024 * 1024, FileCount = 86, Generation = 2, LastBackupAt = yesterdayTwoAm, UnbackedUpChanges = 3 },
+            new() { Id = "u-reference", LogicalPath = "参考资料", OwnerNodeId = "pc-a", SizeBytes = 30L * 1024 * 1024 * 1024, FileCount = 210, Generation = 1, LastBackupAt = null, UnbackedUpChanges = 0 },
             new() { Id = "u-templates", LogicalPath = "公共模板", OwnerNodeId = "pc-d", SizeBytes = 5L * 1024 * 1024 * 1024, FileCount = 320, Generation = 1, LastBackupAt = todayTwoAm, UnbackedUpChanges = 0 },
             new() { Id = "u-archive", LogicalPath = "历史归档", OwnerNodeId = "pc-c", SizeBytes = 20L * 1024 * 1024 * 1024, FileCount = 1450, Generation = 1, LastBackupAt = yesterdayTwoAm, UnbackedUpChanges = 2 }
         };
 
         manifest.Permissions = new List<FolderPermission>
         {
-            NewPermission("u-photos", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Manage), ("m-carol", AccessLevel.Edit), ("m-dave", AccessLevel.ReadOnly)),
-            NewPermission("u-reports", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.ReadOnly), ("m-dave", AccessLevel.Deny)),
-            NewPermission("u-standards", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.ReadOnly), ("m-dave", AccessLevel.ReadOnly)),
+            NewPermission("u-media", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Manage), ("m-carol", AccessLevel.Edit), ("m-dave", AccessLevel.ReadOnly)),
+            NewPermission("u-docs", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.ReadOnly), ("m-dave", AccessLevel.Deny)),
+            NewPermission("u-reference", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.ReadOnly), ("m-dave", AccessLevel.ReadOnly)),
             NewPermission("u-templates", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.Edit), ("m-dave", AccessLevel.Edit)),
             NewPermission("u-archive", ("m-alice", AccessLevel.Manage), ("m-bob", AccessLevel.Edit), ("m-carol", AccessLevel.ReadOnly), ("m-dave", AccessLevel.Deny))
         };
 
         manifest.Migrations = new List<MigrationRecord>
         {
-            new() { Id = "mig-001", UnitId = "u-photos", LogicalPath = "2026项目/示范项目/现场照片", FromNodeId = "pc-a", ToNodeId = "pc-b", SizeBytes = 200L * 1024 * 1024 * 1024, FullVerify = true, RetainHours = 0, State = MigrationState.Completed, StartedAt = now.AddDays(-9).AddMinutes(-22), CompletedAt = now.AddDays(-9), Actor = "alice", Message = "完整校验通过，已释放原空间", CopiedFiles = 12568, CopiedBytes = 200L * 1024 * 1024 * 1024 },
+            new() { Id = "mig-001", UnitId = "u-media", LogicalPath = "示例项目/图片素材", FromNodeId = "pc-a", ToNodeId = "pc-b", SizeBytes = 200L * 1024 * 1024 * 1024, FullVerify = true, RetainHours = 0, State = MigrationState.Completed, StartedAt = now.AddDays(-9).AddMinutes(-22), CompletedAt = now.AddDays(-9), Actor = "alice", Message = "完整校验通过，已释放原空间", CopiedFiles = 12568, CopiedBytes = 200L * 1024 * 1024 * 1024 },
             new() { Id = "mig-002", UnitId = "u-templates", LogicalPath = "公共模板", FromNodeId = "pc-a", ToNodeId = "pc-d", SizeBytes = 5L * 1024 * 1024 * 1024, FullVerify = true, RetainHours = 24, State = MigrationState.Completed, StartedAt = now.AddDays(-3).AddMinutes(-16), CompletedAt = now.AddDays(-3), ReleaseAt = now.AddDays(-2), Actor = "bob", Message = "完整校验通过，已保留 24 小时后释放", CopiedFiles = 320, CopiedBytes = 5L * 1024 * 1024 * 1024 },
-            new() { Id = "mig-003", UnitId = "u-reports", LogicalPath = "2026项目/示范项目/检测报告", FromNodeId = "pc-a", ToNodeId = "pc-c", SizeBytes = 12L * 1024 * 1024 * 1024, FullVerify = true, RetainHours = 0, State = MigrationState.Failed, StartedAt = now.AddDays(-1).AddHours(-2), CompletedAt = now.AddDays(-1).AddHours(-2).AddMinutes(4), Actor = "bob", Message = "预检失败：目标电脑 pc-c 离线", CopiedFiles = 0, CopiedBytes = 0 }
+            new() { Id = "mig-003", UnitId = "u-docs", LogicalPath = "示例项目/文档稿件", FromNodeId = "pc-a", ToNodeId = "pc-c", SizeBytes = 12L * 1024 * 1024 * 1024, FullVerify = true, RetainHours = 0, State = MigrationState.Failed, StartedAt = now.AddDays(-1).AddHours(-2), CompletedAt = now.AddDays(-1).AddHours(-2).AddMinutes(4), Actor = "bob", Message = "预检失败：目标电脑 pc-c 离线", CopiedFiles = 0, CopiedBytes = 0 }
         };
 
         manifest.AuditEvents = BuildAuditEvents(now);
@@ -93,9 +93,9 @@ public static class DemoData
 
         manifest.ManagementLog = new List<ManagementLogEntry>
         {
-            Entry(manifest, now.AddDays(-9), "m-alice", "alice", "迁移文件夹", "2026项目/示范项目/现场照片", "成功", "pc-a → pc-b，完整校验"),
+            Entry(manifest, now.AddDays(-9), "m-alice", "alice", "迁移文件夹", "示例项目/图片素材", "成功", "pc-a → pc-b，完整校验"),
             Entry(manifest, now.AddDays(-3), "m-bob", "bob", "迁移文件夹", "公共模板", "成功", "pc-a → pc-d，保留 24 小时后释放"),
-            Entry(manifest, now.AddHours(-3), "m-alice", "alice", "调整权限", "2026项目/示范项目/检测报告", "成功", "dave: 只读 → 禁止")
+            Entry(manifest, now.AddHours(-3), "m-alice", "alice", "调整权限", "示例项目/文档稿件", "成功", "dave: 只读 → 禁止")
         };
 
         if (seedFiles)
@@ -136,14 +136,14 @@ public static class DemoData
     {
         var list = new List<AuditEvent>
         {
-            NewAudit(1, now.Date.AddHours(8).AddMinutes(32), "m-alice", "alice", "pc-a", 4663, "新建", "2026项目/示范项目/检测报告/检测报告.docx", "确定", false, "WINWORD.EXE", "0x2A11", "0x2", "WriteData"),
-            NewAudit(2, now.Date.AddHours(9).AddMinutes(15), "m-bob", "bob", "pc-b", 4663, "修改", "2026项目/示范项目/现场照片/示例照片-01.jpg", "确定", false, "explorer.exe", "0x2B07", "0x2", "WriteData"),
-            NewAudit(3, now.Date.AddHours(11).AddMinutes(35), "m-dave", "dave", "pc-d", 4660, "删除", "2026项目/示范项目/检测报告/原始记录.xlsx", "确定", false, "explorer.exe", "0x3C02", "0x10000", "DELETE"),
-            NewAudit(4, now.Date.AddHours(14).AddMinutes(26), "m-alice", "alice", "pc-a", 4663, "重命名", "2026项目/示范项目/检测报告/检测报告终版.docx", "疑似", false, "explorer.exe", "0x2A11", "0x2", "WriteData / Rename"),
-            NewAudit(5, now.Date.AddHours(14).AddMinutes(27), "m-alice", "alice", "pc-a", 4663, "重命名", "2026项目/示范项目/检测报告/检测报告.docx", "疑似", false, "explorer.exe", "0x2A11", "0x2", "Delete / Rename"),
-            NewAudit(6, now.Date.AddDays(-1).AddHours(16).AddMinutes(40), "m-carol", "carol", "pc-c", 5145, "访问", "2026项目/示范项目/现场照片", "确定", true, "explorer.exe", "0x1F45", "0x1", "ReadData"),
-            NewAudit(7, now.Date.AddDays(-1).AddHours(16).AddMinutes(12), "m-bob", "bob", "pc-b", 4670, "改权限", "2026项目/示范项目/现场照片", "确定", false, "PotluckFS.exe", "0x2B07", "0x40000", "PermissionsChanged"),
-            NewAudit(8, now.Date.AddHours(-2).AddMinutes(-12), "m-carol", "carol", "pc-c", 4663, "写入失败", "2026项目/示范项目/检测报告/检测报告.docx", "无法确定", false, "WINWORD.EXE", "0x1F45", "0x2", "AccessDenied")
+            NewAudit(1, now.Date.AddHours(8).AddMinutes(32), "m-alice", "alice", "pc-a", 4663, "新建", "示例项目/文档稿件/项目说明.docx", "确定", false, "WINWORD.EXE", "0x2A11", "0x2", "WriteData"),
+            NewAudit(2, now.Date.AddHours(9).AddMinutes(15), "m-bob", "bob", "pc-b", 4663, "修改", "示例项目/图片素材/示例图片-01.jpg", "确定", false, "explorer.exe", "0x2B07", "0x2", "WriteData"),
+            NewAudit(3, now.Date.AddHours(11).AddMinutes(35), "m-dave", "dave", "pc-d", 4660, "删除", "示例项目/文档稿件/数据表格.xlsx", "确定", false, "explorer.exe", "0x3C02", "0x10000", "DELETE"),
+            NewAudit(4, now.Date.AddHours(14).AddMinutes(26), "m-alice", "alice", "pc-a", 4663, "重命名", "示例项目/文档稿件/项目说明终版.docx", "疑似", false, "explorer.exe", "0x2A11", "0x2", "WriteData / Rename"),
+            NewAudit(5, now.Date.AddHours(14).AddMinutes(27), "m-alice", "alice", "pc-a", 4663, "重命名", "示例项目/文档稿件/项目说明.docx", "疑似", false, "explorer.exe", "0x2A11", "0x2", "Delete / Rename"),
+            NewAudit(6, now.Date.AddDays(-1).AddHours(16).AddMinutes(40), "m-carol", "carol", "pc-c", 5145, "访问", "示例项目/图片素材", "确定", true, "explorer.exe", "0x1F45", "0x1", "ReadData"),
+            NewAudit(7, now.Date.AddDays(-1).AddHours(16).AddMinutes(12), "m-bob", "bob", "pc-b", 4670, "改权限", "示例项目/图片素材", "确定", false, "PotluckFS.exe", "0x2B07", "0x40000", "PermissionsChanged"),
+            NewAudit(8, now.Date.AddHours(-2).AddMinutes(-12), "m-carol", "carol", "pc-c", 4663, "写入失败", "示例项目/文档稿件/项目说明.docx", "无法确定", false, "WINWORD.EXE", "0x1F45", "0x2", "AccessDenied")
         };
         return list;
     }
