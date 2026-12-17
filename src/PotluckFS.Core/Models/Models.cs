@@ -31,6 +31,7 @@ public enum MigrationState
     Locking,
     Copying,
     Verifying,
+    Copied,
     Configuring,
     Switching,
     VerifyingAccess,
@@ -82,7 +83,10 @@ public sealed class NodeInfo
     public string OwnerMemberId { get; set; } = string.Empty;
     public bool IsOnline { get; set; } = true;
     public DateTimeOffset LastSeenAt { get; set; } = DateTimeOffset.Now;
+    /// <summary>本机存储根目录（仅本机节点有意义，跨机读取时改用节点共享名）。</summary>
     public string StorageRoot { get; set; } = string.Empty;
+    /// <summary>本机发布的存储根 SMB 共享名；其他电脑复制到本机时通过 \\Host\StorageShareName 访问。</summary>
+    public string StorageShareName { get; set; } = string.Empty;
     public long UsedBytes { get; set; }
     public long TotalBytes { get; set; } = 512L * 1024 * 1024 * 1024;
     public int PendingMappings { get; set; }
@@ -111,6 +115,10 @@ public sealed class StorageUnit
     public string Id { get; set; } = string.Empty;
     public string LogicalPath { get; set; } = string.Empty;
     public string OwnerNodeId { get; set; } = "pc-a";
+    /// <summary>可选：该存储单元直接对应的真实文件夹路径；为空时使用节点存储根下的 unit.Id 子目录。</summary>
+    public string PhysicalPath { get; set; } = string.Empty;
+    /// <summary>在存放电脑上发布该文件夹的 SMB 共享名；其他电脑通过 \\HostName\ShareName 访问同一份文件。</summary>
+    public string ShareName { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
     public int FileCount { get; set; }
     public int Generation { get; set; } = 1;
@@ -161,6 +169,10 @@ public sealed class MigrationRecord
     public string LogicalPath { get; set; } = string.Empty;
     public string FromNodeId { get; set; } = string.Empty;
     public string ToNodeId { get; set; } = string.Empty;
+    /// <summary>迁移开始时源单元所在的实际路径，用于人工核对；当前版本不会自动删除源。</summary>
+    public string SourcePath { get; set; } = string.Empty;
+    /// <summary>仅复制校验时保留的目标副本位置。</summary>
+    public string TargetPath { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
     public bool FullVerify { get; set; } = true;
     public int RetainHours { get; set; }

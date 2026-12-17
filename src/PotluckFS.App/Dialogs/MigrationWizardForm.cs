@@ -39,7 +39,8 @@ public sealed class MigrationWizardForm : Form
     public MigrationWizardForm(AppSession session, string unitId)
     {
         _session = session;
-        Text = "更改存储位置 — PotluckFS";
+        Text = "复制校验到其他电脑（不切换）— PotluckFS";
+        Ui.EnableDpiScaling(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -58,7 +59,7 @@ public sealed class MigrationWizardForm : Form
         _quickVerify = new RadioButton { Text = "快速校验（文件数量、相对路径、大小）", AutoSize = true, BackColor = Color.White };
         _retain24 = new CheckBox
         {
-            Text = "保留原数据 24 小时（占用原空间，可回滚；到期自动释放）",
+            Text = "保留原数据 24 小时（已停用：当前版本不会自动删除源文件）",
             AutoSize = true,
             Checked = m.Settings.KeepSource24HoursDefault,
             BackColor = Color.White
@@ -122,6 +123,7 @@ public sealed class MigrationWizardForm : Form
         _content.SuspendLayout();
         _content.Controls.Clear();
         _content.AutoScrollPosition = new Point(0, 0);
+        bool startMigration = false;
         _stepLabel.Text = $"步骤 {_step + 1} / 5";
         _back.Visible = _step > 0 && !_running && !_finished;
         _back.Enabled = !_running;
@@ -151,13 +153,13 @@ public sealed class MigrationWizardForm : Form
                 break;
             case 3:
                 _titleLabel.Text = "执行迁移";
-                _subtitleLabel.Text = "只读锁定 → 复制 → 校验 → 目标配置 → 切换映射 → 验证访问 → 释放源空间";
+                _subtitleLabel.Text = "预检 → 复制到目标位置 → 校验 → 结束（仅复制校验：不切换映射、不删除源文件）";
                 _next.Text = "查看结果";
                 BuildStep3();
-                if (!_finished && !_running) await RunMigrationAsync();
+                startMigration = !_finished && !_running;
                 break;
             case 4:
-                _titleLabel.Text = _result?.Success == true ? "迁移完成" : "迁移未完成";
+                _titleLabel.Text = _result?.Success == true ? "复制校验完成（尚未切换）" : "复制校验未完成";
                 _subtitleLabel.Text = _result?.Success == true ? "结果与映射状态如下" : "源数据与原映射保持不变";
                 _next.Text = "完成";
                 _next.Enabled = true;
@@ -165,6 +167,8 @@ public sealed class MigrationWizardForm : Form
                 BuildStep4();
                 break;
         }
+        _content.ResumeLayout(true);
+        if (startMigration) await RunMigrationAsync();
     }
 
     private void BuildStep0()
@@ -184,7 +188,7 @@ public sealed class MigrationWizardForm : Form
             inner.Controls.Add(Ui.Label(_unit.LogicalPath, 11.5f, FontStyle.Bold));
             inner.Controls.Add(Ui.Label($"当前存放电脑：{_unit.OwnerNodeId}（{(node?.IsOnline == true ? "在线" : "离线")}）", 9.25f, FontStyle.Regular, Theme.TextSecondary));
             inner.Controls.Add(Ui.Label($"大小：{Formatting.Bytes(_unit.SizeBytes)} · 文件数：{_unit.FileCount:N0} · 存储单元编号：{_unit.Id} · 版本：v{_unit.Generation}", 9.25f, FontStyle.Regular, Theme.TextSecondary));
-            inner.Controls.Add(Ui.Label("迁移完成后：所有电脑继续用原来的本地入口与路径访问，无需寻找新路径。", 9f, FontStyle.Regular, Theme.TextSecondary));
+            inner.Controls.Add(Ui.Label("当前版本只做复制校验：原统一访问入口与路径保持不变，源文件不会被删除；确认副本无误后再人工安排后续切换。", 9f, FontStyle.Regular, Theme.TextSecondary));
             var perm = m.Permissions.FirstOrDefault(p => p.UnitId == _unit.Id);
             if (perm is not null)
             {
@@ -233,7 +237,7 @@ public sealed class MigrationWizardForm : Form
         row.Controls.Add(_targetCombo);
         stack.Controls.Add(row);
 
-        var note = Ui.Label("目标电脑会先做预检：在线状态、空间、目标目录是否已有同名数据。\n迁移只涉及所选文件夹；不会移动同一台电脑上的其他存储单元。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
+        var note = Ui.Label("目标位置会先做预检：在线状态、空间、目标目录是否已有同名数据。\n本版本只复制到目标位置并校验，不会切换映射或删除源文件；目标文件夹内容不会被删除。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
         note.MaximumSize = new Size(680, 0);
         stack.Controls.Add(note);
         _content.Controls.Add(stack);
@@ -258,17 +262,24 @@ public sealed class MigrationWizardForm : Form
         else
         {
             var source = m.Nodes.FirstOrDefault(n => n.Id == _unit.OwnerNodeId);
-            var sourceDir = source is null ? null : Path.Combine(AppPaths.ResolveNodeRoot(source.Id, source.StorageRoot), _unit.Id);
-            var targetDir = _target is null ? null : Path.Combine(AppPaths.ResolveNodeRoot(_target.Id, _target.StorageRoot), _unit.Id);
-            lines.Add(_target is not null ? "✓ 目标电脑在线" : "✕ 未选择有效的目标电脑");
-            lines.Add(sourceDir is not null && Directory.Exists(sourceDir) ? "✓ 源文件夹可读取" : "! 源文件夹不存在于当前沙盒（演示数据可能尚未生成物理文件）");
-            lines.Add(targetDir is not null && Directory.Exists(targetDir) && Directory.EnumerateFileSystemEntries(targetDir).Any() ? "✕ 目标电脑已存在同名数据目录" : "✓ 目标电脑无同名数据目录");
+            var sourceDir = source is null ? null : AppPaths.ResolveUnitPath(source, _unit);
+            string? targetDir = null;
+            string? targetResolveError = null;
+            if (_target is not null)
+            {
+                try { targetDir = Path.Combine(AppPaths.ResolveNodeRoot(m, _target), _unit.Id); }
+                catch (Exception ex) { targetResolveError = ex.Message; }
+            }
+            lines.Add(_target is not null && targetResolveError is null ? "✓ 目标电脑在线" : "✕ 目标电脑不可作为复制目标：" + (targetResolveError ?? "未选择有效的目标电脑"));
+            lines.Add(sourceDir is not null && Directory.Exists(sourceDir) ? "✓ 源文件夹可读取" : "! 源文件夹当前不可读取（请检查存放电脑或目录是否可用）");
+            lines.Add(targetDir is null ? "✕ 无法解析目标位置" :
+                Directory.Exists(targetDir) && Directory.EnumerateFileSystemEntries(targetDir).Any() ? "✕ 目标位置已存在同名且非空目录" : "✓ 目标位置无同名数据目录");
             lines.Add(_target is not null && _target.FreeBytes >= (_unit.SizeBytes) ? "✓ 目标电脑空间充足（按逻辑大小预估）" : "✕ 目标电脑空间不足");
         }
         lines.Add("• 校验方式：逐文件校验（完整 SHA-256 或快速）；校验不一致立即中止并保留源数据");
-        lines.Add("• 写入保护：迁移开始前锁定源存储单元并检查占用文件；失败保留原文件与原映射");
-        lines.Add("• 权限与审计：目标目录按成员身份重建 ACL/SACL，不照抄源机 SID（需管理员权限）");
-        lines.Add("• 映射更新：权威清单版本 +1 → 各电脑同步本地符号链接；离线电脑上线后补齐");
+        lines.Add("• 安全模式：只复制到目标位置并校验，不切换统一访问入口映射、不删除源文件");
+        lines.Add("• 失败或取消：源数据保持原样，已复制的部分保留在目标位置供人工核对");
+        lines.Add("• 跨机复制：目标电脑需已发布存储共享（管理员），否则会如实提示失败");
         _preflightLabel.Text = string.Join("\n", lines);
         _preflightLabel.Width = 680;
 
@@ -286,14 +297,14 @@ public sealed class MigrationWizardForm : Form
         verifyCard.Controls.Add(verifyStack);
         stack.Controls.Add(verifyCard);
 
-        var releaseCard = new CardPanel { Width = 690, Height = 96, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 8) };
+        var releaseCard = new CardPanel { Width = 690, Height = 86, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 8) };
         var releaseStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
-        releaseStack.Controls.Add(Ui.Label("源空间释放策略：默认验证通过后立即释放原电脑空间", 9.5f, FontStyle.Bold));
-        releaseStack.Controls.Add(_retain24);
+        releaseStack.Controls.Add(Ui.Label("安全模式：仅复制并校验到目标位置", 9.5f, FontStyle.Bold));
+        releaseStack.Controls.Add(Ui.Label("不会切换统一访问入口，不会删除源文件，也不会删除目标目录。", 8.75f, FontStyle.Regular, Theme.TextSecondary));
         releaseCard.Controls.Add(releaseStack);
         stack.Controls.Add(releaseCard);
 
-        var warning = Ui.Label("注意：保留 24 小时会让原数据继续占用原电脑空间；期间可在迁移历史中点击“立即释放”或回滚。", 8.75f, FontStyle.Regular, Theme.Warning);
+        var warning = Ui.Label("提示：复制过程中若有人继续修改源文件，校验可能失败；此时源文件与已复制内容都会保留，可重新核对后再执行。", 8.75f, FontStyle.Regular, Theme.Warning);
         warning.MaximumSize = new Size(680, 0);
         stack.Controls.Add(warning);
         _content.Controls.Add(stack);
@@ -311,7 +322,7 @@ public sealed class MigrationWizardForm : Form
         stack.Controls.Add(barRow);
         stack.Controls.Add(new Label { Text = "执行日志（Robocopy 输出与步骤记录）", AutoSize = true, Font = Theme.Font(9f, FontStyle.Bold), ForeColor = Theme.TextSecondary, BackColor = Color.White, Margin = new Padding(0, 6, 0, 4) });
         stack.Controls.Add(_progressLog);
-        var note = Ui.Label("迁移期间请不要修改源文件夹内文件；若失败或取消，源数据与原映射保持不变。", 8.75f, FontStyle.Regular, Theme.TextMuted);
+        var note = Ui.Label("复制过程中不要修改源文件夹内文件；若失败或取消，源数据与原映射保持不变，已复制的部分也会保留。", 8.75f, FontStyle.Regular, Theme.TextMuted);
         note.MaximumSize = new Size(680, 0);
         note.Margin = new Padding(0, 8, 0, 0);
         stack.Controls.Add(note);
@@ -337,7 +348,7 @@ public sealed class MigrationWizardForm : Form
         _next.Enabled = false;
         _back.Enabled = false;
         _cancel.Enabled = true;
-        _cancel.Text = "中止迁移";
+        _cancel.Text = "中止复制";
 
         var progress = new Progress<MigrationProgress>(p =>
         {
@@ -349,7 +360,7 @@ public sealed class MigrationWizardForm : Form
         try
         {
             var result = await MigrationExecutor.ExecuteAsync(
-                m, _session.Store, _unit, _target, _session.ActiveMember!, _fullVerify.Checked, _retain24.Checked ? 24 : 0, progress, _cts.Token);
+                m, _session.Store, _unit, _target, _session.ActiveMember!, _fullVerify.Checked, 0, progress, _cts.Token);
             _result = result;
         }
         catch (Exception ex)
@@ -393,7 +404,7 @@ public sealed class MigrationWizardForm : Form
         var inner = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = success ? Theme.SuccessSoft : Theme.DangerSoft };
         var head = new Label
         {
-            Text = success ? "✓ 迁移完成" : "✕ 迁移未完成",
+            Text = success ? "✓ 复制校验完成（未切换）" : "✕ 复制校验未完成",
             AutoSize = true,
             Font = Theme.Font(12f, FontStyle.Bold),
             ForeColor = success ? Theme.Success : Theme.Danger,
@@ -424,7 +435,7 @@ public sealed class MigrationWizardForm : Form
                 ("状态", Formatting.MigrationState(record.State)),
                 ("校验方式", record.FullVerify ? "SHA-256 完整校验" : "快速校验"),
                 ("文件 / 大小", $"{record.CopiedFiles:N0} 个文件 · {Formatting.Bytes(record.CopiedBytes)}"),
-                ("释放策略", record.RetainHours == 0 ? "验证通过后立即释放源空间" : $"保留原数据 24 小时（截止 {Formatting.FullTime(record.ReleaseAt)}）"),
+                ("处理模式", "仅复制校验：原映射未切换，源文件已保留"),
                 ("操作人", record.Actor)
             };
             var infoCard = new CardPanel { Width = 690, Height = 238, Padding = new Padding(18, 12, 18, 10) };
@@ -440,7 +451,7 @@ public sealed class MigrationWizardForm : Form
             stack.Controls.Add(infoCard);
             if (success)
             {
-                var note = Ui.Label("各电脑的本地入口符号链接已刷新；离线电脑将在下次计划任务同步时更新。若当前未以管理员运行，共享/ACL 与符号链接可能仍需管理员权限补做（见“检查与修复”）。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
+                var note = Ui.Label("原始文件夹仍由原电脑保存并可继续使用；请人工核对目标副本后再做后续安排。本版本未切换映射，也未删除任何源文件。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
                 note.MaximumSize = new Size(680, 0);
                 note.Margin = new Padding(0, 12, 0, 0);
                 stack.Controls.Add(note);
@@ -481,17 +492,25 @@ public sealed class MigrationWizardForm : Form
         if (_step == 2)
         {
             var m = _session.Manifest!;
-            var source = m.Nodes.FirstOrDefault(n => n.Id == _unit!.OwnerNodeId);
-            var sourceDir = source is null ? null : Path.Combine(AppPaths.ResolveNodeRoot(source.Id, source.StorageRoot), _unit!.Id);
-            if (sourceDir is not null && !Directory.Exists(sourceDir))
+            try
             {
-                MessageBox.Show(this, "源文件夹在当前电脑上不存在，无法迁移。请确认存放电脑在线且共享可访问。", "预检失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                var source = m.Nodes.FirstOrDefault(n => n.Id == _unit!.OwnerNodeId);
+                var sourceDir = source is null ? null : AppPaths.ResolveUnitPath(source, _unit!);
+                if (sourceDir is null || !Directory.Exists(sourceDir))
+                {
+                    MessageBox.Show(this, "源文件夹当前不可读取，无法复制。请确认存放电脑在线且目录可访问。", "预检失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                var targetDir = Path.Combine(AppPaths.ResolveNodeRoot(m, _target!), _unit!.Id);
+                if (Directory.Exists(targetDir) && Directory.EnumerateFileSystemEntries(targetDir).Any())
+                {
+                    MessageBox.Show(this, "目标位置已存在同名且非空的目录，未做任何修改。请先人工核对。", "预检失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
             }
-            var targetDir = Path.Combine(AppPaths.ResolveNodeRoot(_target!.Id, _target.StorageRoot), _unit!.Id);
-            if (Directory.Exists(targetDir) && Directory.EnumerateFileSystemEntries(targetDir).Any())
+            catch (Exception ex)
             {
-                MessageBox.Show(this, "目标电脑已存在同名数据目录，未做任何修改。", "预检失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "预检失败：" + ex.Message, "无法继续", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             _step = 3;

@@ -25,8 +25,9 @@ public sealed class InitWizardForm : Form
     private TextBox _accountBox = null!;
     // Step 2
     private TextBox _shareNameBox = null!;
+    private TextBox _storageFolderBox = null!;
     private TextBox _entryPathBox = null!;
-    private CheckBox _adoptExisting = null!;
+    private bool _confirmedExistingStorage;
     // Step 3
     private TextBox _membersBox = null!;
     // Step 4
@@ -39,6 +40,8 @@ public sealed class InitWizardForm : Form
     private CheckBox _auditDelete = null!;
     private CheckBox _auditWrite = null!;
     private CheckBox _auditPermission = null!;
+    private CheckBox _auditArchiveEnabled = null!;
+    private CheckBox _registerTasks = null!;
     // Step 5
     private Label _summaryLabel = null!;
     private FlowLayoutPanel _resultPanel = null!;
@@ -49,6 +52,7 @@ public sealed class InitWizardForm : Form
     public InitWizardForm()
     {
         Text = "创建新共享 — PotluckFS";
+        Ui.EnableDpiScaling(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -98,8 +102,9 @@ public sealed class InitWizardForm : Form
         _displayBox = Ui.TextBox("例如 alice", WindowsProcess.CurrentUserDisplayName());
         _accountBox = Ui.TextBox("例如 pc-a\\pfs_alice", WindowsProcess.CurrentUserAccount());
         _shareNameBox = Ui.TextBox("例如 团队共享资料", "共享资料");
-        _entryPathBox = Ui.TextBox("本地入口路径", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PotluckFS_共享入口"));
-        _adoptExisting = new CheckBox { Text = "接管已有文件夹（保留其中已有文件，不删除不覆盖；已有子目录登记为初始存储单元）", AutoSize = true, BackColor = Color.White, ForeColor = Theme.TextPrimary };
+        var defaultStorage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PotluckFS共享", "共享资料");
+        _storageFolderBox = Ui.TextBox("例如 D:\\团队共享（不要选 C:\\ 或 D:\\ 根目录）", defaultStorage);
+        _entryPathBox = Ui.TextBox("统一访问入口路径", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PotluckFS_共享入口"));
         _membersBox = new TextBox
         {
             Multiline = true,
@@ -118,6 +123,8 @@ public sealed class InitWizardForm : Form
         _auditDelete = new CheckBox { Text = "删除", AutoSize = true, Checked = true, BackColor = Color.White, Margin = new Padding(0, 0, 18, 0) };
         _auditWrite = new CheckBox { Text = "新建 / 修改", AutoSize = true, Checked = true, BackColor = Color.White, Margin = new Padding(0, 0, 18, 0) };
         _auditPermission = new CheckBox { Text = "改权限 / 拒绝访问", AutoSize = true, Checked = true, BackColor = Color.White };
+        _auditArchiveEnabled = new CheckBox { Text = "启用操作记录每日归档（仅在上方勾选审核事件且勾选注册计划任务时安装归档任务）", AutoSize = true, Checked = true, BackColor = Color.White };
+        _registerTasks = new CheckBox { Text = "在本机注册计划任务（需要管理员权限；同步必选，备份/归档按已启用项注册）", AutoSize = true, Checked = false, BackColor = Color.White };
         _skipLabel = new Label { Text = string.Empty, AutoSize = true, Font = Theme.Font(8.75f, FontStyle.Bold), ForeColor = Theme.Danger, BackColor = Theme.DangerSoft, Padding = new Padding(8, 5, 8, 5), Visible = false };
         _summaryLabel = new Label { AutoSize = true, Font = Theme.Font(9.5f), ForeColor = Theme.TextPrimary, BackColor = Color.White };
         _resultPanel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
@@ -145,8 +152,8 @@ public sealed class InitWizardForm : Form
                 BuildStep1();
                 break;
             case 1:
-                _titleLabel.Text = "共享名称与本地文件夹";
-                _subtitleLabel.Text = "共享名称由主用户自由命名，成员端继承同名入口；所有电脑看到同一套业务目录";
+                _titleLabel.Text = "共享名称与文件夹";
+                _subtitleLabel.Text = "选择本机实际保存共享文件的文件夹；统一访问入口只是访问位置，不会共享整个 C 盘或 D 盘";
                 BuildStep2();
                 break;
             case 2:
@@ -165,22 +172,19 @@ public sealed class InitWizardForm : Form
                 BuildStep5();
                 break;
         }
+        _content.ResumeLayout(true);
         await Task.CompletedTask;
     }
 
     private void BuildStep1()
     {
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
-        var table = new TableLayoutPanel { Width = 680, AutoSize = true, ColumnCount = 2, BackColor = Color.White };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _nodeBox.Width = 300;
-        _displayBox.Width = 300;
-        _accountBox.Width = 360;
-        table.Controls.Add(LabelFor("电脑名称（节点 ID）"), 0, 0); table.Controls.Add(_nodeBox, 1, 0);
-        table.Controls.Add(LabelFor("主用户显示名"), 0, 1); table.Controls.Add(_displayBox, 1, 1);
-        table.Controls.Add(LabelFor("Windows 账号"), 0, 2); table.Controls.Add(_accountBox, 1, 2);
-        stack.Controls.Add(table);
+        _nodeBox.Width = 320;
+        _displayBox.Width = 320;
+        _accountBox.Width = 380;
+        stack.Controls.Add(FieldRow("电脑名称（节点 ID）", _nodeBox));
+        stack.Controls.Add(FieldRow("主用户显示名", _displayBox));
+        stack.Controls.Add(FieldRow("Windows 账号", _accountBox));
         var note = Ui.Label("前提条件：所有成员电脑已经接入同一个局域网，可通过 IP 或主机名互相访问。PotluckFS 不负责创建局域网。\n不需要 Windows Server 域环境；无域时使用各机本地独立账号 + Windows 凭据管理器。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
         note.MaximumSize = new Size(690, 0);
         note.Margin = new Padding(0, 20, 0, 0);
@@ -191,32 +195,50 @@ public sealed class InitWizardForm : Form
     private void BuildStep2()
     {
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
-        var table = new TableLayoutPanel { Width = 690, AutoSize = true, ColumnCount = 2, BackColor = Color.White };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _shareNameBox.Width = 280;
-        _entryPathBox.Width = 390;
-        var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White };
-        var browse = Ui.SecondaryButton("选择…", 74);
-        browse.Click += (_, _) =>
+        _shareNameBox.Width = 320;
+        _storageFolderBox.Width = 410;
+        _entryPathBox.Width = 410;
+
+        var storageRow = new FlowLayoutPanel { AutoSize = false, Width = 510, Height = 34, WrapContents = false, BackColor = Color.White, Margin = new Padding(0) };
+        var storageBrowse = Ui.SecondaryButton("选择…", 74);
+        storageBrowse.Click += (_, _) =>
         {
-            using var dialog = new FolderBrowserDialog { Description = "选择本地同名入口所在目录（根目录下不放业务文件）" };
+            using var dialog = new FolderBrowserDialog { Description = "选择本机用来实际保存共享文件的文件夹（不要选择磁盘根目录）" };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                _storageFolderBox.Text = dialog.SelectedPath;
+                _confirmedExistingStorage = false;
+            }
+        };
+        storageRow.Controls.Add(_storageFolderBox);
+        storageRow.Controls.Add(storageBrowse);
+
+        var entryRow = new FlowLayoutPanel { AutoSize = false, Width = 510, Height = 34, WrapContents = false, BackColor = Color.White, Margin = new Padding(0) };
+        var entryBrowse = Ui.SecondaryButton("选择…", 74);
+        entryBrowse.Click += (_, _) =>
+        {
+            using var dialog = new FolderBrowserDialog { Description = "选择统一访问入口所在文件夹（仅作为访问入口，不存放实际文件）" };
             if (dialog.ShowDialog(this) == DialogResult.OK) _entryPathBox.Text = dialog.SelectedPath;
         };
-        pathRow.Controls.Add(_entryPathBox);
-        pathRow.Controls.Add(browse);
-        table.Controls.Add(LabelFor("共享名称"), 0, 0); table.Controls.Add(_shareNameBox, 1, 0);
-        table.Controls.Add(LabelFor("本地入口路径"), 0, 1); table.Controls.Add(pathRow, 1, 1);
-        table.Controls.Add(LabelFor("已有文件夹"), 0, 2); table.Controls.Add(_adoptExisting, 1, 2);
-        stack.Controls.Add(table);
-        var note1 = Ui.Label("共享名称不写死，可随时由主用户重命名（重命名向导会同步各在线电脑入口并保留成员配置）。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
+        entryRow.Controls.Add(_entryPathBox);
+        entryRow.Controls.Add(entryBrowse);
+
+        stack.Controls.Add(FieldRow("共享名称", _shareNameBox));
+        stack.Controls.Add(FieldRow("本机共享文件夹", storageRow));
+        stack.Controls.Add(FieldRow("统一访问入口", entryRow));
+
+        var note1 = Ui.Label("本机共享文件夹：实际保存共享文件的位置，可自由选择（例如 D:\\团队共享）。不能选择 C:\\、D:\\ 等磁盘根目录或 Windows、Program Files 等系统目录。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
         note1.MaximumSize = new Size(680, 0);
         note1.Margin = new Padding(0, 16, 0, 0);
-        var note2 = Ui.Label("接管已有文件夹时：软件不会删除或覆盖现有文件；已有子目录登记为初始存储单元，权限变更前会显示影响范围。\n若路径不存在，将自动创建空文件夹。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
+        var note2 = Ui.Label("统一访问入口：每台电脑打开共享内容的统一位置，里面是按文件夹指向真实存储位置的映射（类似快捷方式），不是实际存储位置，也不会把整个磁盘共享出去。默认在“文档\\PotluckFS_共享入口”，一般不用改。", 8.75f, FontStyle.Regular, Theme.TextSecondary);
         note2.MaximumSize = new Size(680, 0);
         note2.Margin = new Padding(0, 8, 0, 0);
+        var note3 = Ui.Label("如果所选的本机共享文件夹里已有文件或子文件夹，软件不会删除或覆盖，它们会直接出现在共享入口中。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        note3.MaximumSize = new Size(680, 0);
+        note3.Margin = new Padding(0, 8, 0, 0);
         stack.Controls.Add(note1);
         stack.Controls.Add(note2);
+        stack.Controls.Add(note3);
         _content.Controls.Add(stack);
     }
 
@@ -240,7 +262,7 @@ public sealed class InitWizardForm : Form
     {
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
 
-        var auditCard = new CardPanel { Width = 690, Height = 154, Padding = new Padding(18, 14, 18, 12), Margin = new Padding(0, 0, 0, 14) };
+        var auditCard = new CardPanel { Width = 690, Height = 212, Padding = new Padding(18, 14, 18, 12), Margin = new Padding(0, 0, 0, 14) };
         var auditStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
         auditStack.Controls.Add(Ui.Label("操作记录（Windows 高级审核策略 + 文件夹 SACL）", 10f, FontStyle.Bold));
         var checkRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, BackColor = Color.White, Margin = new Padding(0, 4, 0, 2) };
@@ -249,13 +271,14 @@ public sealed class InitWizardForm : Form
         checkRow.Controls.Add(_auditPermission);
         auditStack.Controls.Add(checkRow);
         auditStack.Controls.Add(_readAudit);
+        auditStack.Controls.Add(_auditArchiveEnabled);
         var auditNote = Ui.Label("记录由存放电脑的 Windows 内核写入本地安全日志，不依赖 PotluckFS 进程是否运行；但节点离线、日志轮转或权限不足时可能缺失。", 8.5f, FontStyle.Regular, Theme.TextMuted);
         auditNote.MaximumSize = new Size(650, 0);
         auditStack.Controls.Add(auditNote);
         auditCard.Controls.Add(auditStack);
         stack.Controls.Add(auditCard);
 
-        var backupCard = new CardPanel { Width = 690, Height = 230, Padding = new Padding(18, 14, 18, 12), Margin = new Padding(0, 0, 0, 12) };
+        var backupCard = new CardPanel { Width = 690, Height = 286, Padding = new Padding(18, 14, 18, 12), Margin = new Padding(0, 0, 0, 12) };
         var backupStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
         var titleRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, BackColor = Color.White };
         titleRow.Controls.Add(_backupEnabled);
@@ -298,6 +321,13 @@ public sealed class InitWizardForm : Form
         backupCard.Controls.Add(backupStack);
         stack.Controls.Add(backupCard);
 
+        var taskCard = new CardPanel { Width = 690, Height = 78, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 8) };
+        var taskStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
+        taskStack.Controls.Add(Ui.Label("计划任务（按需注册，不默认安装）", 9.5f, FontStyle.Bold));
+        taskStack.Controls.Add(_registerTasks);
+        taskCard.Controls.Add(taskStack);
+        stack.Controls.Add(taskCard);
+
         _backupEnabled.CheckedChanged += (_, _) =>
         {
             if (!_backupEnabled.Checked && !_skipBackupConfirmed)
@@ -328,19 +358,24 @@ public sealed class InitWizardForm : Form
     private void BuildStep5()
     {
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
-        var card = new CardPanel { Width = 690, Height = 232, Padding = new Padding(20, 16, 20, 12), Margin = new Padding(0, 0, 0, 14) };
+        var card = new CardPanel { Width = 690, Height = 286, Padding = new Padding(20, 16, 20, 12), Margin = new Padding(0, 0, 0, 14) };
         var inner = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
         inner.Controls.Add(Ui.Label("即将创建", 10.5f, FontStyle.Bold));
         string backupSummary = _backupEnabled.Checked
             ? $"备份：已启用，目标 {_backupTarget.Text.Trim()}，每天 {_backupHour.Value:00}:00，保留 {_backupRetention.Value} 天"
             : "备份：已跳过（将强提醒，误删/损坏无法恢复）";
+        var taskText = _registerTasks.Checked
+            ? "计划任务：按明确勾选注册（本机同步任务；备份启用时注册备份任务；审核与归档启用时注册归档任务）"
+            : "计划任务：不注册（可在创建后到“文件恢复中心/设置”按需开启）";
         _summaryLabel.Text =
             $"共享名称：{_shareNameBox.Text.Trim()}\n" +
-            $"本地入口：{_entryPathBox.Text.Trim()}\n" +
+            $"本机共享文件夹（实际存储）：{_storageFolderBox.Text.Trim()}\n" +
+            $"统一访问入口（类似快捷方式）：{_entryPathBox.Text.Trim()}\n" +
             $"节点 / 主用户：{_nodeBox.Text.Trim()} / {_displayBox.Text.Trim()}（{_accountBox.Text.Trim()}）\n" +
             $"成员：{CountMemberLines()} 名（副管理员最多 2 名）\n" +
             $"审计：{( _auditDelete.Checked || _auditWrite.Checked || _auditPermission.Checked ? "新建/修改/删除/改权限" : "未勾选任何事件")}{(_readAudit.Checked ? " + 读取" : string.Empty)}\n" +
             backupSummary + "\n" +
+            taskText + "\n" +
             "托盘：主用户默认不开启（完成后可自行开启）；普通成员不弹托盘。";
         _summaryLabel.MaximumSize = new Size(640, 0);
         _summaryLabel.Margin = new Padding(0, 8, 0, 0);
@@ -359,6 +394,34 @@ public sealed class InitWizardForm : Form
     {
         if (string.IsNullOrWhiteSpace(_membersBox.Text)) return 0;
         return _membersBox.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => !string.IsNullOrWhiteSpace(l));
+    }
+
+    private static FlowLayoutPanel FieldRow(string label, Control input)
+    {
+        var row = new FlowLayoutPanel
+        {
+            Width = 700,
+            Height = 42,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.White,
+            Margin = new Padding(0, 0, 0, 4)
+        };
+        var caption = new Label
+        {
+            Text = label,
+            Width = 190,
+            Height = 28,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = Theme.Font(9.25f, FontStyle.Bold),
+            ForeColor = Theme.TextSecondary,
+            BackColor = Color.White,
+            Margin = new Padding(0, 4, 6, 0)
+        };
+        input.Margin = new Padding(0, 4, 0, 0);
+        row.Controls.Add(caption);
+        row.Controls.Add(input);
+        return row;
     }
 
     private static Label LabelFor(string text) => new()
@@ -393,18 +456,46 @@ public sealed class InitWizardForm : Form
                 return;
             }
             var path = _entryPathBox.Text.Trim();
+            var storage = _storageFolderBox.Text.Trim();
             if (string.IsNullOrWhiteSpace(path))
             {
-                MessageBox.Show(this, "请选择本地入口路径。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "请选择统一访问入口路径。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any() && !_adoptExisting.Checked)
+            if (string.IsNullOrWhiteSpace(storage))
+            {
+                MessageBox.Show(this, "请选择本机共享文件夹（实际存储共享文件的文件夹）。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!ValidateStorageFolder(storage, out var storageError))
+            {
+                MessageBox.Show(this, storageError, "本机共享文件夹不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!ValidateEntryPath(path, storage, out var entryError))
+            {
+                MessageBox.Show(this, entryError, "统一访问入口不可用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try
+            {
+                storage = Path.GetFullPath(storage);
+                path = Path.GetFullPath(path);
+                _storageFolderBox.Text = storage;
+                _entryPathBox.Text = path;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "路径格式不正确：" + ex.Message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (Directory.Exists(storage) && Directory.EnumerateFileSystemEntries(storage).Any() && !_confirmedExistingStorage)
             {
                 var answer = MessageBox.Show(this,
-                    "所选本地入口目录不是空目录。\n如果继续且未勾选“接管已有文件夹”，软件不会删除其中文件，但可能无法在该位置建立符号链接。\n是否改为接管已有文件夹？",
-                    "目录非空", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
-                if (answer == DialogResult.Cancel) return;
-                if (answer == DialogResult.Yes) _adoptExisting.Checked = true;
+                    "所选的本机共享文件夹中已有文件或子文件夹。\n软件不会删除或覆盖其中现有内容，它们会直接出现在共享入口中。\n是否继续使用这个文件夹？",
+                    "文件夹已有内容", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (answer != DialogResult.Yes) return;
+                _confirmedExistingStorage = true;
             }
         }
 
@@ -426,6 +517,79 @@ public sealed class InitWizardForm : Form
 
         _step++;
         await RenderAsync();
+    }
+
+    private static bool ValidateStorageFolder(string rawPath, out string error)
+    {
+        error = string.Empty;
+        string full;
+        try { full = Path.GetFullPath(rawPath); }
+        catch { error = "路径格式不正确。"; return false; }
+        if (File.Exists(full)) { error = "所选路径是一个文件，请选择文件夹。"; return false; }
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        if (string.Equals(full.TrimEnd('\\', '/'), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        {
+            error = "不能直接选择整个磁盘根目录（例如 C:\\ 或 D:\\）。请选择或新建一个专用子文件夹，例如 D:\\PotluckFS共享。";
+            return false;
+        }
+        var protectedDirs = new List<string>();
+        void AddProtected(Environment.SpecialFolder folder)
+        {
+            var p = Environment.GetFolderPath(folder);
+            if (!string.IsNullOrWhiteSpace(p)) protectedDirs.Add(p);
+        }
+        AddProtected(Environment.SpecialFolder.Windows);
+        AddProtected(Environment.SpecialFolder.ProgramFiles);
+        AddProtected(Environment.SpecialFolder.ProgramFilesX86);
+        AddProtected(Environment.SpecialFolder.CommonApplicationData);
+        foreach (var dir in protectedDirs.Where(d => !string.IsNullOrWhiteSpace(d)))
+        {
+            if (IsSameOrUnder(full, dir))
+            {
+                error = $"不能选择系统目录：{dir}\n请在“文档”或工作盘中新建一个专用子文件夹，例如 D:\\团队共享。";
+                return false;
+            }
+        }
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile) &&
+            string.Equals(full.TrimEnd('\\', '/'), userProfile.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        {
+            error = "不能直接共享整个用户目录，请选择其下的专用子文件夹，例如“文档\\PotluckFS共享”。";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool ValidateEntryPath(string rawPath, string storagePath, out string error)
+    {
+        error = string.Empty;
+        string full;
+        try { full = Path.GetFullPath(rawPath); }
+        catch { error = "路径格式不正确。"; return false; }
+        if (File.Exists(full)) { error = "统一访问入口路径已存在同名文件，请选择文件夹路径。"; return false; }
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        if (string.Equals(full.TrimEnd('\\', '/'), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        {
+            error = "统一访问入口不能设置为磁盘根目录，请选择专用子文件夹。";
+            return false;
+        }
+        string storageFull;
+        try { storageFull = Path.GetFullPath(storagePath); }
+        catch { return true; }
+        if (IsSameOrUnder(full, storageFull) || IsSameOrUnder(storageFull, full))
+        {
+            error = "统一访问入口和本机共享文件夹不能相同，也不能互相包含。请分别选择两个独立文件夹。";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool IsSameOrUnder(string path, string parent)
+    {
+        var p = Path.GetFullPath(path).TrimEnd('\\', '/');
+        var q = Path.GetFullPath(parent).TrimEnd('\\', '/');
+        if (p.Equals(q, StringComparison.OrdinalIgnoreCase)) return true;
+        return p.StartsWith(q + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private string? ValidateMemberLines(out List<(string Name, string Account, MemberRole Role)> members)
@@ -502,13 +666,16 @@ public sealed class InitWizardForm : Form
     private void BuildCluster(List<(string Name, string Account, MemberRole Role)> memberSpecs)
     {
         var shareName = _shareNameBox.Text.Trim();
-        var entryPath = _entryPathBox.Text.Trim();
+        var storageFolder = Path.GetFullPath(_storageFolderBox.Text.Trim());
+        var entryPath = Path.GetFullPath(_entryPathBox.Text.Trim());
         var node = _nodeBox.Text.Trim();
-        var manifest = ManifestService.CreateInitialManifest(shareName, entryPath, node, _displayBox.Text.Trim(), _accountBox.Text.Trim());
+        var manifest = ManifestService.CreateInitialManifest(shareName, entryPath, node, _displayBox.Text.Trim(), _accountBox.Text.Trim(), storageFolder);
         var master = ManifestService.GetMaster(manifest)!;
 
+        var auditSelected = _auditDelete.Checked || _auditWrite.Checked || _auditPermission.Checked || _readAudit.Checked;
         manifest.Settings.EnableReadAudit = _readAudit.Checked;
-        manifest.Settings.AuditArchiveEnabled = true;
+        manifest.Settings.AuditArchiveEnabled = _auditArchiveEnabled.Checked && auditSelected;
+        manifest.Settings.AuditConfigured = false;
         manifest.Settings.TrayAutoStart = false;
         manifest.Settings.AuditArchivePath = Path.Combine(AppPaths.DataRoot, "audit-archive");
 
@@ -524,63 +691,108 @@ public sealed class InitWizardForm : Form
             ManifestService.AddMember(manifest, spec.Name, spec.Account, spec.Role, master);
         }
 
+        Directory.CreateDirectory(storageFolder);
         Directory.CreateDirectory(entryPath);
-        var nodeRoot = Path.Combine(AppPaths.NodesRoot, manifest.MasterNodeId);
-        Directory.CreateDirectory(nodeRoot);
-        manifest.Nodes[0].StorageRoot = nodeRoot;
+        manifest.Nodes[0].StorageRoot = storageFolder;
+        // 未实际完成前一律按“未配置”记录，避免假正常。
+        manifest.Nodes[0].SyncTaskOk = false;
+        manifest.Nodes[0].BackupTaskOk = false;
+        manifest.Nodes[0].AuditConfigured = false;
 
-        // 接管已有文件夹：把已有的一级子目录登记为初始存储单元
-        if (_adoptExisting.Checked && Directory.Exists(entryPath))
-        {
-            foreach (var dir in Directory.GetDirectories(entryPath))
-            {
-                var name = Path.GetFileName(dir);
-                var stats = FileOps.GetStats(dir);
-                var unit = ManifestService.AddStorageUnit(manifest, name, manifest.MasterNodeId, stats.TotalBytes, stats.FileCount, master);
-                var target = Path.Combine(nodeRoot, unit.Id);
-                if (!Directory.Exists(target))
-                {
-                    Directory.CreateDirectory(target);
-                }
-            }
-        }
+        // 将用户选择的本机共享文件夹直接登记为初始存储单元，入口中建立同名映射；已有文件保持原位不移动。
+        var stats = FileOps.GetStats(storageFolder);
+        var folderName = new DirectoryInfo(storageFolder).Name;
+        if (string.IsNullOrWhiteSpace(folderName)) folderName = shareName;
+        var unit = ManifestService.AddStorageUnit(manifest, folderName, manifest.MasterNodeId, stats.TotalBytes, stats.FileCount, master);
+        unit.PhysicalPath = storageFolder;
+        manifest.Nodes[0].UsedBytes = stats.TotalBytes;
 
         var checksums = new List<string>();
-        checksums.Add("✓ 本地入口目录已就绪");
-        checksums.Add(manifest.Units.Count > 0 ? $"✓ 已登记 {manifest.Units.Count} 个已有子目录为存储单元" : "✓ 初始共享目录为空，可在“存储与迁移”登记存储单元");
+        checksums.Add($"✓ 本机共享文件夹已就绪：{storageFolder}");
+        checksums.Add($"✓ 已登记共享文件夹“{unit.LogicalPath}”（{stats.FileCount} 个文件，{Formatting.Bytes(stats.TotalBytes)}）");
+        checksums.Add($"✓ 统一访问入口已就绪：{entryPath}");
 
         // 符号链接、共享、ACL 与计划任务为系统级操作，失败不阻断创建，但如实报告
         try
         {
             var links = SymbolicLinkService.ApplyAll(manifest);
             var failed = links.Count(l => !l.Success);
-            checksums.Add(failed == 0 ? "✓ 本地目录映射已建立" : $"! 符号链接 {links.Count - failed}/{links.Count} 成功：{links.First(l => !l.Success).Message}");
+            checksums.Add(failed == 0 ? "✓ 本地目录映射已建立" : $"! 目录映射 {links.Count - failed}/{links.Count} 成功：{links.First(l => !l.Success).Message}");
+            manifest.Nodes[0].PendingMappings = failed;
         }
         catch (Exception ex)
         {
+            manifest.Nodes[0].PendingMappings = manifest.Units.Count;
             checksums.Add("! 目录映射未完成：" + ex.Message);
         }
 
         if (WindowsProcess.IsAdministrator())
         {
-            var share = SecurityService.ConfigureSmbShare(shareName, entryPath, string.IsNullOrWhiteSpace(master.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount);
-            checksums.Add(share.Success ? "✓ Windows 共享已配置" : "! Windows 共享配置失败：" + share.Detail);
-            var audit = SecurityService.EnableAuditPolicy(_readAudit.Checked);
-            checksums.Add(audit.Success ? "✓ 文件系统审核策略已启用" : "! 审核策略配置失败：" + audit.Detail);
-            var sacl = SecurityService.ApplyFolderAudit(entryPath);
-            checksums.Add(sacl.Success ? "✓ 入口目录 SACL 已写入" : "! SACL 写入失败：" + sacl.Detail);
-            var exe = Environment.ProcessPath ?? Application.ExecutablePath;
-            var tasks = ScheduledTaskService.RegisterCoreTasks(exe, manifest.Backup.BackupTimeHour, manifest.Settings.AuditArchiveHour);
-            var taskOk = tasks.Count(t => t.Success);
-            checksums.Add(taskOk == tasks.Count ? "✓ 同步/备份/归档/清理计划任务已注册" : $"! 计划任务 {taskOk}/{tasks.Count} 成功：{tasks.First(t => !t.Success).Detail.Split('\n')[0]}");
+            var masterAccount = string.IsNullOrWhiteSpace(master.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount;
+            var acl = SecurityService.ApplyFolderAcl(storageFolder, manifest, unit.Id);
+            checksums.Add(acl.Success ? "✓ 共享文件夹 NTFS 权限已按成员配置" : "! NTFS 权限配置失败：" + acl.Detail);
+
+            // 发布“实际存储文件夹”，不再把统一访问入口或整盘共享出去。
+            var publishName = $"PotluckFS-{unit.Id}";
+            var share = SecurityService.ConfigureSmbShare(publishName, storageFolder, masterAccount);
+            if (share.Success)
+            {
+                unit.ShareName = publishName;
+                checksums.Add($"✓ 已发布文件夹共享：\\\\这台电脑\\{publishName}");
+            }
+            else
+            {
+                checksums.Add("! 文件夹共享发布失败（其他电脑暂时无法访问该文件夹）：" + share.Detail);
+            }
+
+            if (auditSelected)
+            {
+                var audit = SecurityService.EnableAuditPolicy(_readAudit.Checked);
+                var storageSacl = SecurityService.ApplyFolderAudit(storageFolder);
+                bool auditOk = audit.Success && storageSacl.Success;
+                manifest.Settings.AuditConfigured = auditOk;
+                manifest.Nodes[0].AuditConfigured = auditOk;
+                checksums.Add(auditOk
+                    ? "✓ 文件系统审核策略与文件夹 SACL 已启用"
+                    : "! 审核配置未完全生效：" + (!audit.Success ? audit.Detail : storageSacl.Detail));
+            }
+            else
+            {
+                checksums.Add("! 未勾选任何审核事件：未启用审核策略与文件夹 SACL");
+            }
+
+            if (_registerTasks.Checked)
+            {
+                var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+                var includeArchive = manifest.Settings.AuditArchiveEnabled;
+                var tasks = ScheduledTaskService.RegisterCoreTasks(exe, manifest.Backup.BackupTimeHour, manifest.Settings.AuditArchiveHour,
+                    includeSync: true,
+                    includeBackup: manifest.Backup.Enabled,
+                    includeArchive: includeArchive,
+                    includeCleanup: false);
+                var syncOk = tasks.FirstOrDefault(r => r.TaskName.EndsWith("\\Sync", StringComparison.OrdinalIgnoreCase))?.Success == true;
+                var backupOk = !manifest.Backup.Enabled || tasks.FirstOrDefault(r => r.TaskName.EndsWith("\\Backup", StringComparison.OrdinalIgnoreCase))?.Success == true;
+                manifest.Nodes[0].SyncTaskOk = syncOk;
+                manifest.Nodes[0].BackupTaskOk = backupOk;
+                var taskOk = tasks.Count(t => t.Success);
+                var names = string.Join("/", tasks.Select(t => t.TaskName.Split('\\').Last()));
+                checksums.Add(taskOk == tasks.Count
+                    ? $"✓ 已按勾选注册计划任务：{names}"
+                    : $"! 计划任务 {taskOk}/{tasks.Count} 成功（{names}）：{tasks.First(t => !t.Success).Detail.Split('\n')[0]}");
+            }
+            else
+            {
+                checksums.Add("! 未勾选注册计划任务：本机同步/备份/归档任务未安装，可在设置中按需开启");
+            }
         }
         else
         {
-            checksums.Add("! 当前未以管理员身份运行：共享、ACL/SACL 与计划任务尚未写入系统；可在设置或检查与修复中补做");
+            checksums.Add("! 当前未以管理员身份运行：未发布文件夹共享、未配置 ACL/审核策略、未注册计划任务；其他电脑暂时无法访问本机文件夹。请以管理员身份重新运行并完成共享，或在检查与修复中补做");
         }
-        checksums.Add("! 普通成员账号映射与凭据需在各成员电脑上配置，软件不保存明文密码");
+        checksums.Add("! 普通成员账号映射与凭据需在各成员电脑上配置，软件不保存明文密码；加入时请导出加入配置包");
 
         manifest.LocalEntryPath = entryPath;
+        manifest.LastChecks = HealthCheckService.Evaluate(manifest);
         CreatedManifest = manifest;
         CreatedMaster = master;
         _creationNotes.Clear();

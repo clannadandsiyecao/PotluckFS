@@ -193,8 +193,9 @@ public static class ManifestService
         if (unit.OwnerNodeId == toNodeId) throw new InvalidOperationException("目标电脑就是当前存放电脑。");
         var target = manifest.Nodes.FirstOrDefault(n => n.Id == toNodeId) ?? throw new InvalidOperationException("目标电脑不存在。");
         if (!target.IsOnline) throw new InvalidOperationException($"目标电脑 {target.Id} 当前离线，不能作为迁移目标。");
+        if (manifest.Migrations.Any(x => x.UnitId == unitId && x.State is MigrationState.Draft or MigrationState.Preflight or MigrationState.Locking or MigrationState.Copying or MigrationState.Verifying))
+            throw new InvalidOperationException("该文件夹已有进行中的复制任务，请等待完成或查看历史记录。");
         if (retainHours is not (0 or 24)) throw new InvalidOperationException("保留时间只支持立即释放或 24 小时。");
-        if (retainHours == 24 && !actor.IsActive) throw new InvalidOperationException("当前账号不可用。");
 
         var record = new MigrationRecord
         {
@@ -211,7 +212,7 @@ public static class ManifestService
             Actor = actor.DisplayName
         };
         manifest.Migrations.Add(record);
-        AddLog(manifest, actor, "发起迁移", unit.LogicalPath, "进行中", $"{record.FromNodeId} → {record.ToNodeId}，{(retainHours == 0 ? "立即释放" : "保留 24 小时")}");
+        AddLog(manifest, actor, "发起复制校验", unit.LogicalPath, "进行中", $"{record.FromNodeId} → {record.ToNodeId}（仅复制校验，不切换、不删除）");
         return record;
     }
 
@@ -220,11 +221,9 @@ public static class ManifestService
         if (!CanPerform(actor, ManagementAction.Migrate)) throw new InvalidOperationException("当前角色无权执行回滚。");
         var record = manifest.Migrations.FirstOrDefault(m => m.Id == recordId) ?? throw new InvalidOperationException("迁移记录不存在。");
         if (record.State is MigrationState.Completed or MigrationState.RolledBack)
-            throw new InvalidOperationException("该迁移已结束，不能回滚。");
-        record.State = MigrationState.RolledBack;
-        record.CompletedAt = DateTimeOffset.Now;
-        record.Message = reason;
-        AddLog(manifest, actor, "回滚迁移", record.LogicalPath, "成功", reason);
+            throw new InvalidOperationException("该任务已结束，不能回滚。");
+        // 复制校验模式从未切换原映射，因此没有需要回滚的映射，也不能伪报“已回滚”。
+        throw new InvalidOperationException("当前版本只做复制校验，不切换映射，因此无需回滚；原路径与源数据保持不变。");
     }
 
     public static void MarkAwaitingRelease(ClusterManifest manifest, MigrationRecord record, DateTimeOffset releaseAt)
@@ -295,36 +294,13 @@ public static class ManifestService
     public static CheckResult? ApplyFix(ClusterManifest manifest, string checkKey, Member actor)
     {
         if (!CanPerform(actor, ManagementAction.Repair)) throw new InvalidOperationException("当前角色无权执行修复。");
-        switch (checkKey)
+        if (checkKey is "mapping" or "audit" or "tasks" or "credentials")
         {
-            case "mapping":
-                foreach (var node in manifest.Nodes) node.PendingMappings = 0;
-                AddLog(manifest, actor, "修复目录映射", "全部在线节点", "成功", "已重新同步符号链接");
-                break;
-            case "audit":
-                foreach (var node in manifest.Nodes.Where(n => n.IsOnline)) node.AuditConfigured = true;
-                manifest.Settings.AuditConfigured = true;
-                AddLog(manifest, actor, "修复审计配置", "在线存放节点", "成功", "已重建 SACL 与审核策略");
-                break;
-            case "tasks":
-                foreach (var node in manifest.Nodes.Where(n => n.IsOnline))
-                {
-                    node.SyncTaskOk = true;
-                    node.BackupTaskOk = true;
-                }
-                AddLog(manifest, actor, "修复计划任务", "在线节点", "成功", "已重新注册同步与备份任务");
-                break;
-            case "credentials":
-                foreach (var member in manifest.Members.Where(m => m.IsActive)) member.CredentialsComplete = true;
-                foreach (var node in manifest.Nodes) node.CredentialsComplete = true;
-                AddLog(manifest, actor, "补齐凭据配置", "成员账号", "成功", "标记凭据映射完成");
-                break;
-            default:
-                return null;
+            // 安全检查项只能通过真实的系统操作（重建映射、重建 SACL、注册计划任务等）并重新探测后改变状态；
+            // 这里禁止在配置里直接把布尔值改成正常，避免“假修复”。
+            throw new InvalidOperationException("该修复需要执行真实系统操作并重新检测，不能在配置中直接改为正常。请使用桌面端的修复流程。");
         }
-        var checks = HealthCheckService.Evaluate(manifest);
-        manifest.LastChecks = checks;
-        return checks.FirstOrDefault(c => c.Key == checkKey);
+        return null;
     }
 
     public static void AddAuditEvent(ClusterManifest manifest, AuditEvent evt)
@@ -402,7 +378,7 @@ public static class ManifestService
                     LastSeenAt = DateTimeOffset.Now,
                     StorageRoot = storageRoot ?? Path.Combine(dataRoot, "nodes", nodeId),
                     UsedBytes = 0,
-                    TotalBytes = GetDriveTotalBytes(localEntryPath),
+                    TotalBytes = GetDriveTotalBytes(storageRoot ?? localEntryPath),
                     AuditConfigured = true,
                     SyncTaskOk = true,
                     BackupTaskOk = true,

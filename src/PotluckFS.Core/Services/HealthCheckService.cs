@@ -19,8 +19,8 @@ public static class HealthCheckService
             Severity = offlineNodes.Count == 0 ? CheckSeverity.Ok : CheckSeverity.Warning,
             Title = "网络与共享",
             Detail = offlineNodes.Count == 0
-                ? $"网络位置：专用；{onlineNodes.Count} 台电脑在线，共享“{manifest.ShareName}”状态正常"
-                : $"网络位置：专用；{onlineNodes.Count} 台电脑在线；{string.Join("、", offlineNodes.Select(n => n.Id))} 离线，相关目录暂不可用",
+                ? $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录，未实时探测网络位置），共享“{manifest.ShareName}”计划正常"
+                : $"{onlineNodes.Count} 台电脑在线（状态来自最近同步记录）；{string.Join("、", offlineNodes.Select(n => n.Id))} 离线，相关目录暂不可用",
             Fixable = false,
             Suggestion = offlineNodes.Count == 0 ? string.Empty : "确认离线电脑是否开机并连接局域网；离线期间其存放的目录会显示暂不可用。",
             CheckedAt = now
@@ -35,11 +35,11 @@ public static class HealthCheckService
             Severity = pending.Count == 0 ? CheckSeverity.Ok : CheckSeverity.Warning,
             Title = "目录映射",
             Detail = pending.Count == 0
-                ? "所有在线电脑的本地入口符号链接与权威清单一致"
+                ? "所有在线电脑的统一访问入口映射与权威清单一致"
                 : $"{string.Join("、", pending.Select(n => $"{n.Id} 有 {n.PendingMappings} 个映射待同步"))}",
             Fixable = pending.Count > 0,
             FixAction = "fix-mapping",
-            Suggestion = "映射同步只更新本地入口符号链接，不移动或修改业务文件。",
+            Suggestion = "映射同步只更新统一访问入口的目录映射，不移动或修改业务文件。",
             CheckedAt = now
         });
 
@@ -82,6 +82,11 @@ public static class HealthCheckService
             backupSeverity = CheckSeverity.Warning;
             backupDetail = $"最近成功备份为 {Formatting.FullTime(last)}，已超过计划间隔";
         }
+        else if (manifest.Backup.LastRunStatus.StartsWith("部分") || manifest.Backup.LastRunStatus.StartsWith("失败"))
+        {
+            backupSeverity = CheckSeverity.Warning;
+            backupDetail = $"最近一次备份未完整成功：{manifest.Backup.LastRunStatus}" + (string.IsNullOrWhiteSpace(manifest.Backup.LastError) ? string.Empty : $"（{manifest.Backup.LastError}）");
+        }
         else if (manifest.Units.Any(u => u.Protection != ProtectionStatus.Protected))
         {
             backupSeverity = CheckSeverity.Warning;
@@ -101,7 +106,7 @@ public static class HealthCheckService
         });
 
         // 5. 计划任务
-        var taskBad = manifest.Nodes.Where(n => n.IsOnline && (!n.SyncTaskOk || !n.BackupTaskOk)).ToList();
+        var taskBad = manifest.Nodes.Where(n => n.IsOnline && (!n.SyncTaskOk || (manifest.Backup.Enabled && !n.BackupTaskOk))).ToList();
         checks.Add(new CheckResult
         {
             Key = "tasks",
@@ -130,9 +135,9 @@ public static class HealthCheckService
             Detail = credIssue
                 ? $"待补齐：{string.Join("、", membersWithIssues.Concat(nodesWithIssues))}；可能无法访问部分存放电脑"
                 : "所有成员的 Windows 账号映射与凭据管理器配置完整",
-            Fixable = credIssue,
-            FixAction = "fix-credentials",
-            Suggestion = "在成员电脑上由成员本人在凭据管理器输入对应存放节点的账号密码，软件不保存明文密码。",
+            // 凭据需在各成员电脑凭据管理器中由本人实际输入，软件不能验证或代填，因此不提供“一键修复”。
+            Fixable = false,
+            Suggestion = "在对应成员电脑上用 Windows 凭据管理器输入存放节点的账号密码后，由该成员本人确认完成；软件不保存明文密码，也不会自动把该项标为正常。",
             CheckedAt = now
         });
 

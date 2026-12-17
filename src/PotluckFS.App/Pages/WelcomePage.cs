@@ -85,7 +85,7 @@ public sealed class WelcomePage : PageBase
         var create = BuildActionCard(
             "创建新共享",
             "我是主用户，第一次使用",
-            "设置共享名称与本地入口，添加成员，\n配置审计、备份与计划任务。",
+            "选择本机共享文件夹（实际存储位置），\n设置统一访问入口并配置成员、审计、备份与计划任务。",
             "开始创建", true, () => Host.OpenInitWizard());
         create.Dock = DockStyle.Fill;
         create.Margin = new Padding(0, 0, 8, 0);
@@ -153,7 +153,7 @@ public sealed class WelcomePage : PageBase
         var bullets = new[]
         {
             Ui.Label("• 前置条件：所有电脑已接入同一个局域网，可通过 IP 或主机名互相访问（软件不负责创建局域网）。", 9f, FontStyle.Regular, Theme.TextSecondary),
-            Ui.Label("• 每台电脑有同名本地入口，入口下的文件夹是指向存放电脑的符号链接；移动文件夹只改幕后映射，路径不变。", 9f, FontStyle.Regular, Theme.TextSecondary),
+            Ui.Label("• 每台电脑有同名统一访问入口，入口下的文件夹只是指向实际存储位置的映射（类似快捷方式）；移动文件夹只改幕后映射，路径不变。", 9f, FontStyle.Regular, Theme.TextSecondary),
             Ui.Label("• 文件默认只存一份；操作记录依赖 Windows 审核策略与 SACL；误删恢复依赖定时备份。", 9f, FontStyle.Regular, Theme.TextSecondary)
         };
         foreach (var bullet in bullets)
@@ -169,18 +169,7 @@ public sealed class WelcomePage : PageBase
                 if (bullet.MaximumSize.Width != width) bullet.MaximumSize = new Size(width, 0);
         };
 
-        var demoLink = new LinkLabel
-        {
-            Text = "没有多台电脑？载入演示数据先体验界面 →",
-            AutoSize = true,
-            LinkColor = Theme.Primary,
-            ActiveLinkColor = Theme.PrimaryHover,
-            Font = Theme.Font(9f, FontStyle.Bold),
-            BackColor = Color.Transparent,
-            Margin = new Padding(0, 10, 0, 0)
-        };
-        demoLink.LinkClicked += (_, _) => Host.LoadDemo();
-        stack.Controls.Add(demoLink);
+        // 演示入口已隐藏：避免演示数据写入正式配置或真实共享目录。
         card.Controls.Add(stack);
         return card;
     }

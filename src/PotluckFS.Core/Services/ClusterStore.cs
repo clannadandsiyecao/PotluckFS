@@ -44,7 +44,7 @@ public sealed class ClusterStore
             var json = File.ReadAllText(_manifestPath);
             return JsonSerializer.Deserialize<ClusterManifest>(json, JsonOptions);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             var corrupt = _manifestPath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
             try { File.Copy(_manifestPath, corrupt, true); } catch { }
@@ -71,6 +71,15 @@ public sealed class ClusterStore
         var demo = DemoData.Create(AppPaths.DataRoot, seedDemoFiles);
         Save(demo, bumpRevision: false);
         return demo;
+    }
+
+    public string? ArchiveIncompleteManifest()
+    {
+        if (!File.Exists(_manifestPath)) return null;
+        var dir = Path.GetDirectoryName(_manifestPath)!;
+        var archive = Path.Combine(dir, "manifest.incomplete-" + DateTime.Now.ToString("yyyyMMddHHmmss") + ".json");
+        File.Move(_manifestPath, archive);
+        return archive;
     }
 
     public void DeleteAll()

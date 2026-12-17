@@ -49,14 +49,15 @@ public static class ScheduledTaskService
 
     public static bool IsTrayAutoStartEnabled() => TaskExists("Tray");
 
-    public static List<ScheduledTaskResult> RegisterCoreTasks(string exePath, int backupHour = 2, int auditArchiveHour = 1)
+    public static List<ScheduledTaskResult> RegisterCoreTasks(string exePath, int backupHour = 2, int auditArchiveHour = 1,
+        bool includeSync = true, bool includeBackup = true, bool includeArchive = true, bool includeCleanup = false)
     {
-        return new List<ScheduledTaskResult>
-        {
-            RegisterMinuteTask("Sync", exePath, "--task sync", 5),
-            RegisterDailyTask("Backup", exePath, "--task backup", backupHour),
-            RegisterDailyTask("AuditArchive", exePath, "--task audit-archive", auditArchiveHour),
-            RegisterDailyTask("Cleanup", exePath, "--task cleanup", 3)
-        };
+        var results = new List<ScheduledTaskResult>();
+        if (includeSync) results.Add(RegisterMinuteTask("Sync", exePath, "--task sync", 5));
+        if (includeBackup) results.Add(RegisterDailyTask("Backup", exePath, "--task backup", backupHour));
+        if (includeArchive) results.Add(RegisterDailyTask("AuditArchive", exePath, "--task audit-archive", auditArchiveHour));
+        if (includeCleanup) results.Add(RegisterDailyTask("Cleanup", exePath, "--task cleanup", 3));
+        if (results.Count == 0) results.Add(new ScheduledTaskResult($"{TaskRoot}\\（未选择）", false, "未选择任何计划任务，未注册。"));
+        return results;
     }
 }

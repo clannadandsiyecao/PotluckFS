@@ -30,6 +30,7 @@ public sealed class MainForm : Form
     private readonly Label _pathLabel;
     private readonly Label _syncLabel;
     private readonly ComboBox _identityCombo;
+    private int _identityOffset;
     private readonly Label _roleLabel;
     private readonly Panel _sidebar;
     private readonly Panel _topBar;
@@ -47,6 +48,7 @@ public sealed class MainForm : Form
         _session = session;
         _startMinimized = startMinimized;
         Text = "PotluckFS — 局域网共享文件夹管理工具";
+        Ui.EnableDpiScaling(this);
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1200, 760);
         MinimumSize = new Size(960, 620);
@@ -86,7 +88,7 @@ public sealed class MainForm : Form
         };
         settingsButton.Click += (_, _) => OpenSettings();
         bottom.Controls.Add(settingsButton);
-        bottom.Controls.Add(new Label { Text = "v0.2.0 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
+        bottom.Controls.Add(new Label { Text = "v0.2.1 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
         bottom.Controls.Add(new Label { Text = "文件默认只存一份", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 78) });
 
         _navPanel = new FlowLayoutPanel
@@ -183,6 +185,10 @@ public sealed class MainForm : Form
         else
         {
             ShowWelcome();
+            if (_session.ManifestCorrupted)
+                ShowToast("配置文件存在但无法解析，已保留原文件副本；为避免覆盖，请先人工处理原配置后再新建或加入共享。", "danger");
+            else if (_session.IncompleteShareArchived)
+                ShowToast("旧版共享未完成，已备份旧记录并回到创建流程", "warning");
         }
         UpdateTopBar();
         if (_startMinimized && _session.Manifest is not null)
@@ -284,22 +290,32 @@ public sealed class MainForm : Form
             var m = _session.Manifest;
             if (m is null)
             {
-                _shareLabel.Text = "尚未加入共享";
-                _pathLabel.Text = "创建新共享，或加入已有共享开始使用";
+                _shareLabel.Text = _session.ManifestCorrupted ? "配置文件异常" : "尚未加入共享";
+                _pathLabel.Text = _session.ManifestCorrupted ? "原配置未被覆盖，请人工处理后重启" : "创建新共享，或加入已有共享开始使用";
                 _syncLabel.Text = "最后同步 —";
                 _roleLabel.Visible = false;
                 _identityCombo.Visible = false;
                 return;
             }
             _shareLabel.Text = $"共享：{m.ShareName}" + (m.IsDemo ? "  ·  演示模式" : string.Empty);
-            _pathLabel.Text = $"本地入口：{m.LocalEntryPath}";
+            _pathLabel.Text = $"统一访问入口：{m.LocalEntryPath}";
             _syncLabel.Text = $"最后同步 {Formatting.Time(DateTimeOffset.Now)} · revision {m.Revision}";
-            _roleLabel.Visible = _session.ActiveMember is not null && !m.IsDemo;
+            _roleLabel.Visible = !m.IsDemo;
             if (_session.ActiveMember is not null)
             {
-                _roleLabel.Text = $"{_session.ActiveMember.DisplayName} · {Formatting.Role(_session.ActiveMember.Role)}";
-                _roleLabel.ForeColor = _session.ActiveMember.Role == MemberRole.Master ? Theme.Primary : _session.ActiveMember.Role == MemberRole.DeputyAdmin ? Theme.Secondary : Theme.TextSecondary;
-                _roleLabel.BackColor = _session.ActiveMember.Role == MemberRole.Master ? Theme.PrimarySoft : _session.ActiveMember.Role == MemberRole.DeputyAdmin ? Theme.SecondarySoft : Color.FromArgb(0xF1, 0xF5, 0xF9);
+                _roleLabel.Text = _session.ActiveMember is not null
+                    ? $"{_session.ActiveMember.DisplayName} · {Formatting.Role(_session.ActiveMember.Role)}"
+                    : "未绑定当前使用者";
+                if (_session.ActiveMember is not null)
+                {
+                    _roleLabel.ForeColor = _session.ActiveMember.Role == MemberRole.Master ? Theme.Primary : _session.ActiveMember.Role == MemberRole.DeputyAdmin ? Theme.Secondary : Theme.TextSecondary;
+                    _roleLabel.BackColor = _session.ActiveMember.Role == MemberRole.Master ? Theme.PrimarySoft : _session.ActiveMember.Role == MemberRole.DeputyAdmin ? Theme.SecondarySoft : Color.FromArgb(0xF1, 0xF5, 0xF9);
+                }
+                else
+                {
+                    _roleLabel.ForeColor = Theme.Warning;
+                    _roleLabel.BackColor = Color.FromArgb(0xFF, 0xF4, 0xE5);
+                }
             }
             UpdateIdentityCombo();
         }
@@ -313,19 +329,31 @@ public sealed class MainForm : Form
     {
         var m = _session.Manifest;
         if (m is null) return;
-        _identityCombo.Visible = m.IsDemo;
-        if (!m.IsDemo) return;
         var active = m.Members.Where(x => x.IsActive).ToList();
+        _identityCombo.Visible = active.Count > 0;
         _updatingTopBar = true;
         try
         {
             _identityCombo.Items.Clear();
+            _identityOffset = 0;
+            if (!m.IsDemo)
+            {
+                if (_session.ActiveMember is null)
+                {
+                    _identityCombo.Items.Add("选择当前使用者…");
+                    _identityOffset = 1;
+                }
+            }
             foreach (var member in active)
                 _identityCombo.Items.Add($"{member.DisplayName} · {Formatting.Role(member.Role)}");
             if (_session.ActiveMember is not null)
             {
                 int index = active.FindIndex(x => x.Id == _session.ActiveMember.Id);
-                if (index >= 0) _identityCombo.SelectedIndex = index;
+                if (index >= 0) _identityCombo.SelectedIndex = index + _identityOffset;
+            }
+            else
+            {
+                _identityCombo.SelectedIndex = m.IsDemo ? -1 : 0;
             }
         }
         finally
@@ -338,16 +366,25 @@ public sealed class MainForm : Form
     {
         if (_updatingTopBar) return;
         var m = _session.Manifest;
-        if (m is null || !m.IsDemo || _identityCombo.SelectedIndex < 0) return;
+        if (m is null || _identityCombo.SelectedIndex < _identityOffset) return;
         var active = m.Members.Where(x => x.IsActive).ToList();
-        if (_identityCombo.SelectedIndex >= active.Count) return;
-        var target = active[_identityCombo.SelectedIndex];
-        _session.SwitchDemoIdentity(target.Id);
-        ShowToast($"演示身份已切换为 {target.DisplayName}（{Formatting.Role(target.Role)}）。", "info");
+        int index = _identityCombo.SelectedIndex - _identityOffset;
+        if (index < 0 || index >= active.Count) return;
+        var target = active[index];
+        if (_session.ActiveMember?.Id == target.Id) return;
+        _session.SwitchIdentity(target.Id);
+        ShowToast(m.IsDemo
+            ? $"演示身份已切换为 {target.DisplayName}（{Formatting.Role(target.Role)}）。"
+            : $"当前使用者已设为 {target.DisplayName}（{Formatting.Role(target.Role)}）。", "info");
     }
 
     public void OpenInitWizard()
     {
+        if (_session.ManifestCorrupted)
+        {
+            ShowToast("配置文件存在但无法解析，为避免覆盖原数据，暂不能新建共享。请先人工备份/修复原配置。", "danger");
+            return;
+        }
         using var wizard = new InitWizardForm();
         if (wizard.ShowDialog(this) != DialogResult.OK || wizard.CreatedManifest is null) return;
         _session.SetCluster(wizard.CreatedManifest, wizard.CreatedMaster);
@@ -361,12 +398,20 @@ public sealed class MainForm : Form
 
     public void OpenJoinWizard()
     {
+        if (_session.ManifestCorrupted)
+        {
+            ShowToast("配置文件存在但无法解析，为避免覆盖原数据，暂不能加入共享。请先人工备份/修复原配置。", "danger");
+            return;
+        }
         using var wizard = new JoinWizardForm();
         if (wizard.ShowDialog(this) != DialogResult.OK || wizard.JoinedManifest is null) return;
         _session.SetCluster(wizard.JoinedManifest, wizard.JoinedMember);
         _currentPage = PageKind.Dashboard;
         Navigate(PageKind.Dashboard);
-        ShowToast("已读取共享信息并建立本机入口。", "success");
+        if (wizard.Warnings.Count > 0)
+            ShowToast($"已保存加入配置，但有 {wizard.Warnings.Count} 项未完成（如入口映射或共享未发布）：{wizard.Warnings[0]}。可在“检查与修复”查看详情。", "warning");
+        else
+            ShowToast("已加入共享，统一访问入口已建立。", "success");
     }
 
     public void LoadDemo()
@@ -400,11 +445,22 @@ public sealed class MainForm : Form
         var m = _session.Manifest;
         var hour = m?.Backup.BackupTimeHour ?? 2;
         var archiveHour = m?.Settings.AuditArchiveHour ?? 1;
-        var results = await Task.Run(() => ScheduledTaskService.RegisterCoreTasks(exe, hour, archiveHour));
+        var results = await Task.Run(() => ScheduledTaskService.RegisterCoreTasks(exe, hour, archiveHour,
+            includeSync: true,
+            includeBackup: m?.Backup.Enabled ?? true,
+            includeArchive: m?.Settings.AuditArchiveEnabled ?? true,
+            includeCleanup: false));
         var lines = results.Select(r => (r.Success ? "✓ " : "✕ ") + r.TaskName + "：" + r.Detail.Replace("\r", "").Replace("\n", " "));
-        if (results.Any(r => r.Success) && m is not null && _session.ActiveMember is not null)
+        if (m is not null && _session.ActiveMember is not null)
         {
-            ManifestService.AddLog(m, _session.ActiveMember, "注册计划任务", "系统任务计划程序", results.All(r => r.Success) ? "成功" : "部分成功", string.Join("；", results.Where(r => r.Success).Select(r => r.TaskName)));
+            var localNode = m.Nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.HostName)
+                && n.HostName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+            if (localNode is not null)
+            {
+                localNode.SyncTaskOk = results.FirstOrDefault(r => r.TaskName.EndsWith("\\Sync", StringComparison.OrdinalIgnoreCase))?.Success == true;
+                localNode.BackupTaskOk = !m.Backup.Enabled || results.FirstOrDefault(r => r.TaskName.EndsWith("\\Backup", StringComparison.OrdinalIgnoreCase))?.Success == true;
+            }
+            ManifestService.AddLog(m, _session.ActiveMember, "注册计划任务", localNode?.DisplayName ?? "系统任务计划程序", results.All(r => r.Success) ? "成功" : "部分成功", string.Join("；", results.Select(r => $"{r.TaskName}:{(r.Success ? "成功" : "失败")}")));
             _session.Save();
         }
         return string.Join("\n", lines) + (results.Any(r => !r.Success) ? "\n\n提示：计划任务可能需要管理员权限；右键以管理员身份运行 PotluckFS 后再试。" : string.Empty);
@@ -500,11 +556,18 @@ public sealed class MainForm : Form
                 try
                 {
                     var links = SymbolicLinkService.ApplyAll(m);
-                    foreach (var node in m.Nodes.Where(n => n.IsOnline)) node.PendingMappings = 0;
+                    int failed = links.Count(l => !l.Success);
+                    var localNode = m.Nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.HostName)
+                        && n.HostName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+                    if (localNode is not null) localNode.PendingMappings = failed;
                     if (_session.ActiveMember is not null)
-                        ManifestService.AddLog(m, _session.ActiveMember, "同步目录映射", m.ShareName, "成功", $"{links.Count(l => l.Success)}/{links.Count}");
+                        ManifestService.AddLog(m, _session.ActiveMember, "同步目录映射", localNode?.DisplayName ?? m.ShareName,
+                            failed == 0 ? "成功" : (links.Count > 0 && failed < links.Count ? "部分成功" : "失败"),
+                            $"{links.Count(l => l.Success)}/{links.Count}");
                     _session.Save();
-                    _trayIcon?.ShowBalloonTip(2000, "PotluckFS", "目录映射已同步。", ToolTipIcon.Info);
+                    _trayIcon?.ShowBalloonTip(2500, "PotluckFS",
+                        failed == 0 ? "目录映射已同步。" : $"{failed} 个入口未更新，请查看“检查与修复”。",
+                        failed == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
                 }
                 catch (Exception ex) { _trayIcon?.ShowBalloonTip(2500, "PotluckFS", "同步失败：" + ex.Message, ToolTipIcon.Warning); }
                 break;
@@ -574,21 +637,22 @@ public sealed class MainForm : Form
             "danger" => Theme.Danger,
             _ => Color.FromArgb(0x1E, 0x29, 0x3B)
         };
+        var toastFont = Theme.Font(9.25f);
+        int maxContent = Math.Min(620, Math.Max(260, ClientSize.Width - 140));
         var label = new Label
         {
             Text = message,
             AutoSize = false,
-            MaximumSize = new Size(420, 0),
-            Font = Theme.Font(9.25f),
+            Font = toastFont,
             ForeColor = Color.White,
             BackColor = back,
             Padding = new Padding(16, 10, 16, 10),
-            Size = new Size(Math.Min(460, Math.Max(220, message.Length * 15 + 36)), 42),
-            AutoEllipsis = true
+            AutoEllipsis = false,
+            Location = new Point(0, 0)
         };
+        label.Size = label.GetPreferredSize(new Size(maxContent + 32, 0));
         _toastPanel = new Panel { BackColor = back, Size = label.Size, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
         _toastPanel.Region = new Region(Theme.RoundedRect(new Rectangle(0, 0, _toastPanel.Width, _toastPanel.Height), 10));
-        label.Dock = DockStyle.Fill;
         _toastPanel.Controls.Add(label);
         _toastPanel.Location = new Point(ClientSize.Width - _toastPanel.Width - 28, ClientSize.Height - _toastPanel.Height - 28);
         Controls.Add(_toastPanel);

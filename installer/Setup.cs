@@ -12,7 +12,7 @@ namespace PotluckFS.Setup
     internal static class Program
     {
         internal const string AppName = "PotluckFS";
-        internal const string AppVersion = "0.2.0";
+        internal const string AppVersion = "0.2.1";
         private const string PayloadMagic = "PFSETUP1";
         private static long _payloadOffset;
         private static long _payloadLength;

@@ -129,16 +129,85 @@ public class ManifestServiceTests
     }
 
     [Fact]
-    public void ApplyFix_RequiresRepairPermission_AndClearsIssue()
+    public void ApplyFix_RequiresRepairPermission_AndNeverFakesState()
     {
         var m = NewManifest();
         var carol = m.Members.First(x => x.DisplayName == "carol");
         var alice = ManifestService.GetMaster(m)!;
         Assert.Throws<InvalidOperationException>(() => ManifestService.ApplyFix(m, "mapping", carol));
-        var result = ManifestService.ApplyFix(m, "audit", alice);
-        Assert.NotNull(result);
-        Assert.Equal(CheckSeverity.Ok, result!.Severity);
-        Assert.All(m.Nodes.Where(n => n.IsOnline), n => Assert.True(n.AuditConfigured));
+        m.Settings.AuditConfigured = false;
+        // 修复必须由桌面端执行真实系统操作并重新检测，禁止在配置里直接把布尔值改为正常。
+        Assert.Throws<InvalidOperationException>(() => ManifestService.ApplyFix(m, "audit", alice));
+        Assert.Throws<InvalidOperationException>(() => ManifestService.ApplyFix(m, "mapping", alice));
+        Assert.Throws<InvalidOperationException>(() => ManifestService.ApplyFix(m, "tasks", alice));
+        Assert.Contains(m.Nodes, n => !n.AuditConfigured);
+        Assert.False(m.Settings.AuditConfigured);
+        Assert.Contains(m.Nodes, n => n.PendingMappings > 0);
+    }
+
+    [Fact]
+    public void AppPaths_LocalUsesPhysicalPath_RemoteUsesUnc_AndRejectsUnpublishedShare()
+    {
+        var m = NewManifest();
+        var localNode = m.Nodes[0];
+        localNode.HostName = Environment.MachineName.ToLowerInvariant();
+        var localUnit = m.Units.First(u => u.OwnerNodeId == localNode.Id);
+        localUnit.PhysicalPath = @"C:\data\local-share";
+        Assert.Equal(@"C:\data\local-share", AppPaths.ResolveUnitPath(m, localUnit));
+
+        var remoteNode = m.Nodes.First(n => n.Id != localNode.Id);
+        remoteNode.HostName = "other-pc";
+        var remoteUnit = m.Units.First(u => u.OwnerNodeId == remoteNode.Id);
+        remoteUnit.ShareName = string.Empty;
+        var ex = Assert.Throws<InvalidOperationException>(() => AppPaths.ResolveUnitPath(m, remoteUnit));
+        Assert.Contains("尚未发布共享", ex.Message);
+        remoteUnit.ShareName = "PotluckFS-u-test";
+        Assert.Equal(@"\\other-pc\PotluckFS-u-test", AppPaths.ResolveUnitPath(m, remoteUnit));
+        Assert.Throws<InvalidOperationException>(() => AppPaths.ResolveNodeRoot(m, remoteNode));
+        remoteNode.StorageShareName = "PotluckFS-Node";
+        Assert.Equal(@"\\other-pc\PotluckFS-Node", AppPaths.ResolveNodeRoot(m, remoteNode));
+    }
+
+    [Fact]
+    public void JoinPackage_StripsHistoryAndLocalPaths_ButKeepsMembersAndShareNames()
+    {
+        var m = NewManifest();
+        m.Nodes[0].HostName = "host-pc";
+        foreach (var unit in m.Units) unit.OwnerNodeId = m.Nodes[0].Id;
+        m.Units[0].ShareName = "PotluckFS-u-1";
+        m.Units[1].ShareName = "";
+        var json = JoinPackageService.Export(m);
+        Assert.DoesNotContain("示例图片-01", json);
+        Assert.DoesNotContain(@"C:\", json);
+        var imported = ClusterStore.Deserialize(json)!;
+        Assert.Empty(imported.AuditEvents);
+        Assert.Empty(imported.ManagementLog);
+        Assert.Empty(imported.Migrations);
+        Assert.Equal(string.Empty, imported.LocalEntryPath);
+        Assert.All(imported.Nodes, n => Assert.Equal(string.Empty, n.StorageRoot));
+        Assert.All(imported.Nodes, n => Assert.False(n.IsOnline));
+        Assert.Equal(m.Members.Count, imported.Members.Count);
+        Assert.Contains(imported.Units, u => u.ShareName == "PotluckFS-u-1");
+        var missing = JoinPackageService.DescribeMissingShares(imported);
+        Assert.Equal(imported.Units.Count - 1, missing.Count);
+        Assert.DoesNotContain(missing, x => x.StartsWith(imported.Units[0].LogicalPath));
+    }
+
+    [Fact]
+    public void HealthCheck_Credentials_IsManualOnly_AndTasksIgnoresBackupWhenDisabled()
+    {
+        var m = NewManifest();
+        var checks = HealthCheckService.Evaluate(m);
+        var cred = checks.First(c => c.Key == "credentials");
+        Assert.False(cred.Fixable);
+        Assert.Equal(string.Empty, cred.FixAction);
+        m.Backup.Enabled = false;
+        foreach (var n in m.Nodes) { n.SyncTaskOk = true; n.BackupTaskOk = false; n.IsOnline = true; }
+        var tasks = HealthCheckService.Evaluate(m).First(c => c.Key == "tasks");
+        Assert.Equal(CheckSeverity.Ok, tasks.Severity);
+        m.Backup.Enabled = true;
+        tasks = HealthCheckService.Evaluate(m).First(c => c.Key == "tasks");
+        Assert.Equal(CheckSeverity.Warning, tasks.Severity);
     }
 
     [Fact]

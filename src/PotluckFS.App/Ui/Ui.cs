@@ -310,8 +310,9 @@ public static class Ui
 
     public static TextBox TextBox(string placeholder = "", string text = "")
     {
-        return new TextBox
+        var box = new TextBox
         {
+            AutoSize = false,
             Text = text,
             PlaceholderText = placeholder,
             BorderStyle = BorderStyle.FixedSingle,
@@ -320,6 +321,8 @@ public static class Ui
             ForeColor = Theme.TextPrimary,
             Margin = new Padding(0, 0, 8, 0)
         };
+        box.Height = box.Font.Height + 8;
+        return box;
     }
 
     public static ComboBox ComboBox(IEnumerable<string> items, int width = 130)
@@ -372,5 +375,19 @@ public static class Ui
         grid.BackgroundColor = Theme.Surface;
         grid.DefaultCellStyle.SelectionBackColor = Theme.PrimarySoft;
         grid.DefaultCellStyle.SelectionForeColor = Theme.TextPrimary;
+    }
+
+    /// <summary>在窗口加载时按当前显示器 DPI 统一缩放布局，避免高分屏下控件与文字互相裁切。</summary>
+    public static void EnableDpiScaling(Form form)
+    {
+        form.AutoScaleMode = AutoScaleMode.None;
+        form.Load += (_, _) =>
+        {
+            float scale = form.DeviceDpi / 96f;
+            if (scale > 1.001f)
+            {
+                form.Scale(new SizeF(scale, scale));
+            }
+        };
     }
 }

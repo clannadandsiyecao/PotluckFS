@@ -66,22 +66,31 @@ public sealed class RestoreDialog : BaseDialog
 
         var close = AddCancel("关闭");
         var restoreHere = AddPrimary("恢复到原位置", 124);
-        restoreHere.Click += (_, _) => Restore(restoreHere);
+        restoreHere.Click += (_, _) => Restore(restoreHere, restoreOriginal: true);
         var restoreAs = Ui.SecondaryButton("另存到指定路径", 132);
         restoreAs.Height = 36;
         restoreAs.Margin = new Padding(8, 0, 0, 0);
-        restoreAs.Click += (_, _) => Restore(restoreAs);
+        restoreAs.Click += (_, _) => Restore(restoreAs, restoreOriginal: false);
         Footer.Controls.Add(restoreAs);
         CancelButton = close;
+    }
+
+    private string GetOriginalDestination(string relative)
+    {
+        var unit = _manifest.Units.FirstOrDefault(u => u.Id == _snapshot.UnitId);
+        if (unit is null) return string.Empty;
+        return Path.Combine(AppPaths.ResolveUnitPath(_manifest, unit), relative);
     }
 
     private void UpdateDestination()
     {
         if (_fileList.SelectedItem is null) return;
         var relative = _fileList.SelectedItem.ToString()!;
-        var entry = string.IsNullOrWhiteSpace(_manifest.LocalEntryPath) ? AppPaths.EntryRoot : _manifest.LocalEntryPath;
-        var logical = _snapshot.LogicalPath.Replace('/', Path.DirectorySeparatorChar);
-        _destinationBox.Text = Path.Combine(entry, logical, relative);
+        // 默认另存到“文档\PotluckFS恢复”下的独立位置，避免一键误覆盖正在使用的文件。
+        var folder = _snapshot.LogicalPath.Trim('\\', '/').Replace('\\', '_').Replace('/', '_');
+        if (string.IsNullOrWhiteSpace(folder)) folder = _snapshot.UnitId;
+        var baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PotluckFS恢复", folder, _snapshot.Id);
+        _destinationBox.Text = Path.Combine(baseDir, relative);
     }
 
     private void ChooseDestination()
@@ -95,23 +104,41 @@ public sealed class RestoreDialog : BaseDialog
         if (dialog.ShowDialog(this) == DialogResult.OK) _destinationBox.Text = dialog.FileName;
     }
 
-    private void Restore(RoundedButton button)
+    private void Restore(RoundedButton button, bool restoreOriginal)
     {
         if (_fileList.SelectedItem is null)
         {
             MessageBox.Show(this, "请选择快照内的文件。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (string.IsNullOrWhiteSpace(_destinationBox.Text))
-        {
-            MessageBox.Show(this, "请填写恢复目标路径。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
         var relative = _fileList.SelectedItem.ToString()!;
-        var destination = _destinationBox.Text.Trim();
+        string destination;
+        if (restoreOriginal)
+        {
+            try { destination = GetOriginalDestination(relative); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "无法解析该文件夹当前的原位置：" + ex.Message + "\n请改用“另存到指定路径”。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(destination))
+            {
+                MessageBox.Show(this, "找不到该文件夹当前的登记位置，无法恢复到原位置；请改用“另存到指定路径”。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(_destinationBox.Text))
+            {
+                MessageBox.Show(this, "请填写恢复目标路径。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            destination = _destinationBox.Text.Trim();
+        }
         if (File.Exists(destination))
         {
-            var answer = MessageBox.Show(this, $"目标位置已存在文件：\n{destination}\n\n是否覆盖？" + (_preCopy.Checked ? "\n（覆盖前会先保存一份“恢复前备份”）" : string.Empty),
+            var answer = MessageBox.Show(this, $"{(restoreOriginal ? "原位置" : "目标位置")}已存在文件：\n{destination}\n\n是否覆盖？所有更改都会如实记录。" + (_preCopy.Checked ? "\n（覆盖前会先保存一份“恢复前备份”；若保存失败则不会覆盖）" : "\n（未勾选恢复前备份，覆盖后不可找回原文件）"),
                 "确认覆盖", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
         }

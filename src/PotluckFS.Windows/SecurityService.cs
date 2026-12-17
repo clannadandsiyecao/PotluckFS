@@ -14,29 +14,31 @@ $name = {WindowsProcess.PsQuote(shareName)}
 $path = {WindowsProcess.PsQuote(path)}
 $account = {WindowsProcess.PsQuote(fullAccessAccount)}
 if (Get-SmbShare -Name $name -ErrorAction SilentlyContinue) {{
-    Set-SmbShare -Name $name -Path $path -Force | Out-Null
-    Write-Output 'updated'
-}} else {{
-    New-SmbShare -Name $name -Path $path -FullAccess $account | Out-Null
-    Write-Output 'created'
+    Remove-SmbShare -Name $name -Force | Out-Null
 }}
+New-SmbShare -Name $name -Path $path -FullAccess $account | Out-Null
+Write-Output 'created'
 ";
         var result = WindowsProcess.RunPowerShell(script);
         return new SecurityOperationResult(
             $"SMB 共享“{shareName}”",
             result.Success,
-            result.Success ? "共享已建立并指向统一入口目录。" : (string.IsNullOrWhiteSpace(result.Combined) ? "需要管理员权限。" : result.Combined.Trim()));
+            result.Success ? $"共享已建立并指向文件夹：{path}" : (string.IsNullOrWhiteSpace(result.Combined) ? "需要管理员权限。" : result.Combined.Trim()));
     }
 
     public static SecurityOperationResult EnableAuditPolicy(bool enableRead = false)
     {
+        // 以真实探测结果为准：/set 失败或 /get 未显示成功/失败均启用就返回失败，避免假成功。
         var script = @"
 $ErrorActionPreference = 'Continue'
 auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable /failure:enable | Out-Null
-auditpol /get /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}'
+if ($LASTEXITCODE -ne 0) { Write-Output 'auditpol set failed'; exit 1 }
+$out = auditpol /get /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' | Out-String
+if ($out -notmatch 'Success|成功') { Write-Output $out; exit 1 }
+Write-Output $out
 ";
         var result = WindowsProcess.RunPowerShell(script);
-        return new SecurityOperationResult("高级审核策略（文件系统）", result.Success, result.Success ? result.StdOut.Trim() : result.Combined.Trim());
+        return new SecurityOperationResult("高级审核策略（文件系统）", result.Success, result.Success ? result.StdOut.Trim() : (string.IsNullOrWhiteSpace(result.Combined) ? "需要管理员权限。" : result.Combined.Trim()));
     }
 
     public static SecurityOperationResult ApplyFolderAcl(string path, ClusterManifest manifest, string unitId)

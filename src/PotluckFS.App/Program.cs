@@ -49,7 +49,13 @@ internal static class Program
             var manifest = store.Load();
             if (manifest is null)
             {
-                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] task {taskName}: 尚未初始化，跳过。{Environment.NewLine}");
+                var reason = File.Exists(store.ManifestPath) ? "配置文件无法解析，已保留原文件，跳过本次任务" : "尚未初始化，跳过";
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] task {taskName}: {reason}。{Environment.NewLine}");
+                return 2;
+            }
+            if (manifest.IsDemo)
+            {
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] task {taskName}: 演示配置不执行后台任务。{Environment.NewLine}");
                 return 2;
             }
             var master = ManifestService.GetMaster(manifest);
@@ -58,11 +64,17 @@ internal static class Program
                 case "sync":
                 {
                     var links = SymbolicLinkService.ApplyAll(manifest);
-                    foreach (var node in manifest.Nodes.Where(n => n.IsOnline)) node.PendingMappings = 0;
+                    // 只更新本机节点的映射状态；其他电脑的状态不能由本机凭清单伪报为已同步。
+                    var localNode = manifest.Nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.HostName)
+                        && n.HostName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+                    int failed = links.Count(l => !l.Success);
+                    if (localNode is not null) localNode.PendingMappings = failed;
                     if (master is not null)
-                        ManifestService.AddLog(manifest, master, "同步目录映射", manifest.ShareName, "成功", $"{links.Count(l => l.Success)}/{links.Count}");
+                        ManifestService.AddLog(manifest, master, "同步目录映射", localNode?.DisplayName ?? manifest.ShareName,
+                            failed == 0 ? "成功" : (links.Count > 0 && failed < links.Count ? "部分成功" : "失败"),
+                            $"{links.Count(l => l.Success)}/{links.Count}" + (failed > 0 ? "；本机部分入口未更新，请查看检查与修复" : string.Empty));
                     store.Save(manifest);
-                    break;
+                    return failed == 0 ? 0 : 1;
                 }
                 case "backup":
                 {

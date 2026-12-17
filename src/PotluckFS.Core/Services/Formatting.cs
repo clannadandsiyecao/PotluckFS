@@ -53,6 +53,7 @@ public static class Formatting
         Models.MigrationState.Locking => "只读锁定",
         Models.MigrationState.Copying => "复制中",
         Models.MigrationState.Verifying => "校验中",
+        Models.MigrationState.Copied => "已复制校验（未切换）",
         Models.MigrationState.Configuring => "配置目标",
         Models.MigrationState.Switching => "切换映射",
         Models.MigrationState.VerifyingAccess => "验证访问",

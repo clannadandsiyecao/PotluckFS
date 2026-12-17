@@ -68,7 +68,7 @@ public sealed class DashboardPage : PageBase
             nameRow.Controls.Add(new Label { Text = "演示模式", AutoSize = true, BackColor = Theme.AccentSoft, ForeColor = Theme.Warning, Font = Theme.Font(8.5f, FontStyle.Bold), Padding = new Padding(8, 4, 8, 4), Margin = new Padding(0, 4, 0, 0) });
         left.Controls.Add(nameRow);
         left.Controls.Add(Ui.Label($"主节点 {m.MasterNodeId} · 成员 {activeMembers} · 在线电脑 {online}/{m.Nodes.Count} · 可用数据 {online} 台电脑", 9.25f, FontStyle.Regular, Theme.TextSecondary));
-        left.Controls.Add(Ui.Label($"本地入口：{m.LocalEntryPath}", 9f, FontStyle.Regular, Theme.TextSecondary));
+        left.Controls.Add(Ui.Label($"统一访问入口：{m.LocalEntryPath}", 9f, FontStyle.Regular, Theme.TextSecondary));
 
         var right = new Panel { Dock = DockStyle.Fill, BackColor = Theme.PrimarySoft, Padding = new Padding(16, 10, 16, 10) };
         var usageLabel = new Label
@@ -115,7 +115,7 @@ public sealed class DashboardPage : PageBase
         {
             list.Add(AlertCard(CheckSeverity.Warning,
                 $"{pendingNode.Id} 有 {pendingNode.PendingMappings} 个目录映射待同步",
-                "同步只更新本地入口符号链接，不移动文件内容。",
+                "同步只更新统一访问入口映射，不移动文件内容。",
                 "立即同步", DoSync));
         }
 
@@ -222,7 +222,7 @@ public sealed class DashboardPage : PageBase
         sync.Click += (_, _) => DoSync();
         var backup = Ui.SecondaryButton("立即备份", 104);
         backup.Click += async (_, _) => await DoBackup();
-        var open = Ui.SecondaryButton("打开本地入口", 120);
+        var open = Ui.SecondaryButton("打开统一访问入口", 150);
         open.Click += (_, _) => OpenEntry(m);
         var export = Ui.SecondaryButton("导出配置", 104);
         export.Click += (_, _) => ExportConfig(m);
@@ -284,7 +284,7 @@ public sealed class DashboardPage : PageBase
         }
         catch (Exception ex)
         {
-            Host.ShowToast("无法打开本地入口：" + ex.Message, "danger");
+            Host.ShowToast("无法打开统一访问入口：" + ex.Message, "danger");
         }
     }
 

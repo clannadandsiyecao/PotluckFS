@@ -1,6 +1,7 @@
 using PotluckFS.App.UIControls;
 using PotluckFS.Core.Models;
 using PotluckFS.Core.Services;
+using PotluckFS.Windows;
 
 namespace PotluckFS.App.Pages;
 
@@ -157,18 +158,19 @@ public sealed class CheckPage : PageBase
         }
         var actionDescription = check.FixAction switch
         {
-            "fix-mapping" => "将重新同步本地入口符号链接（不改动业务文件）。",
-            "fix-audit" => "将启用文件系统审核策略并在在线存放目录重建 SACL。",
-            "fix-tasks" => "将重新注册同步、备份、归档、清理计划任务（需要权限）。",
-            "fix-credentials" => "将补齐成员凭据状态记录；真实密码仍需本人在 Windows 凭据管理器中输入。",
+            "fix-mapping" => "将重新同步本机的统一访问入口映射（不改动业务文件），并按实际结果显示成败。",
+            "fix-audit" => "将尝试在本机启用文件系统审核策略并重建本机存放目录的 SACL（需要管理员权限；失败会如实提示）。",
+            "fix-tasks" => "将在本机注册同步任务；备份/归档任务仅在已启用对应功能时注册（需要相应权限；失败会如实提示）。",
             _ => "将执行配置修复。"
         };
         if (!Host.Confirm("确认修复：" + check.Title, actionDescription + "\n\n不会删除、移动或修改任何业务文件。")) return;
         try
         {
-            var result = ManifestService.ApplyFix(m, check.Key, Session.ActiveMember!);
+            var result = RealFixService.Apply(m, check.Key, Session.ActiveMember!);
             Session.Save();
-            Host.ShowToast(result is null ? "已执行修复。" : $"{check.Title}：{result.Detail}", result?.Severity == CheckSeverity.Ok ? "success" : "warning");
+            var latest = result is null ? check : HealthCheckService.Evaluate(m).FirstOrDefault(c => c.Key == check.Key) ?? result;
+            var ok = latest.Severity == CheckSeverity.Ok;
+            Host.ShowToast($"{check.Title}：{(ok ? "已修复并通过重新检测。" : "仍未通过检测。" + latest.Detail)}", ok ? "success" : "warning");
             Host.RefreshAll();
         }
         catch (Exception ex)
@@ -199,13 +201,14 @@ public sealed class CheckPage : PageBase
         {
             try
             {
-                ManifestService.ApplyFix(m, check.Key, Session.ActiveMember!);
-                done++;
+                RealFixService.Apply(m, check.Key, Session.ActiveMember!);
+                var latest = HealthCheckService.Evaluate(m).FirstOrDefault(c => c.Key == check.Key);
+                if (latest?.Severity == CheckSeverity.Ok) done++;
             }
             catch { }
         }
         Session.Save();
-        Host.ShowToast($"已执行 {done}/{fixable.Count} 项修复；剩余项需人工处理（如配置备份、等待离线电脑上线）。", done == fixable.Count ? "success" : "warning");
+        Host.ShowToast($"修复并通过重新检测 {done}/{fixable.Count} 项；其余项仍存在，请按提示人工处理。", done == fixable.Count ? "success" : "warning");
         Host.RefreshAll();
     }
 

@@ -45,7 +45,9 @@ public abstract class PageBase : UserControl
 
     protected void AddBlock(Control control, int bottomMargin = 16)
     {
-        control.Margin = new Padding(0, 0, 0, bottomMargin);
+        float scale = DeviceDpi / 96f;
+        if (scale > 1.001f) control.Scale(new SizeF(scale, scale));
+        control.Margin = new Padding(0, 0, 0, (int)Math.Round(bottomMargin * Math.Max(1f, scale)));
         control.Width = ContentWidth;
         _flow.Controls.Add(control);
     }

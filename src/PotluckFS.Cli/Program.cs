@@ -39,13 +39,20 @@ public static class Program
                 case "sync":
                 {
                     var m = Require(store);
-                    var member = ManifestService.GetMaster(m)!;
+                    var member = ManifestService.GetMaster(m);
                     var links = SymbolicLinkService.ApplyAll(m);
-                    foreach (var node in m.Nodes.Where(n => n.IsOnline)) node.PendingMappings = 0;
-                    ManifestService.AddLog(m, member, "同步目录映射", m.ShareName, "成功", $"更新 {links.Count(l => l.Success)}/{links.Count} 个入口");
+                    int failed = links.Count(l => !l.Success);
+                    var localNode = m.Nodes.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n.HostName)
+                        && n.HostName.Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase));
+                    if (localNode is not null) localNode.PendingMappings = failed;
+                    ManifestService.AddLog(m, member, "同步目录映射", localNode?.DisplayName ?? m.ShareName,
+                        failed == 0 ? "成功" : (links.Count > 0 && failed < links.Count ? "部分成功" : "失败"),
+                        $"{links.Count(l => l.Success)}/{links.Count}");
                     store.Save(m);
                     Console.WriteLine($"同步完成：符号链接 {links.Count(l => l.Success)}/{links.Count}。");
-                    return 0;
+                    foreach (var fail in links.Where(l => !l.Success))
+                        Console.WriteLine($"  未更新：{fail.LinkPath} — {fail.Message}");
+                    return failed == 0 ? 0 : 1;
                 }
                 case "check":
                 {
@@ -78,7 +85,7 @@ public static class Program
                 {
                     var m = Require(store);
                     int released = await MigrationExecutor.ReleaseExpiredAsync(m, store);
-                    Console.WriteLine($"到期释放 {released} 项。");
+                    Console.WriteLine($"当前版本已停用源空间自动释放，本次删除 0 项（返回 {released}），源文件保持不变。");
                     return 0;
                 }
                 case "export-config":
@@ -128,7 +135,7 @@ public static class Program
         Console.WriteLine("  check                     执行检查");
         Console.WriteLine("  backup                    立即执行备份");
         Console.WriteLine("  audit-archive             导出操作记录 CSV 归档");
-        Console.WriteLine("  cleanup                   释放到期的保留源数据");
+        Console.WriteLine("  cleanup                   检查到期释放（当前版本已停用自动删除，不会删除任何源文件）");
         Console.WriteLine("  export-config [path]      导出配置");
         Console.WriteLine("  import-config <path>      导入配置（不覆盖现有文件）");
     }
