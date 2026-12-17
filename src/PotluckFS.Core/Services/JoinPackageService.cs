@@ -19,6 +19,8 @@ public static class JoinPackageService
         clone.LastChecks.Clear();
         clone.LocalEntryPath = string.Empty;
         clone.Settings.AuditArchivePath = string.Empty;
+        clone.Settings.DiscoveryEnabled = false;
+        clone.Settings.JoinCode = string.Empty;
         clone.IsDemo = false;
         clone.Backup.TargetPath = string.Empty;
         clone.Backup.LastSuccessAt = null;

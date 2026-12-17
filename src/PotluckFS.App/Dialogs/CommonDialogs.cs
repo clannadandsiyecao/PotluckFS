@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PotluckFS.App.UIControls;
 using PotluckFS.Core.Models;
 using PotluckFS.Core.Services;
@@ -322,9 +323,12 @@ public sealed class SettingsDialog : BaseDialog
     private readonly NumericUpDown _retention;
     private readonly TextBox _archivePath;
     private readonly bool _originalTray;
+    private readonly CheckBox _discovery;
+    private readonly Label _joinCodeLabel;
+    private string _joinCode;
 
     public SettingsDialog(ClusterManifest manifest, Func<bool, Task> setTray, Func<Task<string>> registerTasks, Action exportConfig, Action importConfig)
-        : base("设置", $"数据目录：{AppPaths.DataRoot}", 640, 580)
+        : base("设置", $"数据目录：{AppPaths.DataRoot}", 640, 680)
     {
         _manifest = manifest;
         _setTray = setTray;
@@ -332,6 +336,7 @@ public sealed class SettingsDialog : BaseDialog
         _exportConfig = exportConfig;
         _importConfig = importConfig;
         _originalTray = manifest.Settings.TrayAutoStart;
+        _joinCode = string.IsNullOrWhiteSpace(manifest.Settings.JoinCode) ? GenerateJoinCode() : manifest.Settings.JoinCode;
 
         var stack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White, AutoScroll = true };
 
@@ -394,6 +399,24 @@ public sealed class SettingsDialog : BaseDialog
         sysCard.Controls.Add(sysStack);
         stack.Controls.Add(sysCard);
 
+        var discoveryCard = new CardPanel { Width = 560, Height = 132, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 12) };
+        var discoveryStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
+        discoveryStack.Controls.Add(Ui.Label("局域网发现与加入码", 10f, FontStyle.Bold));
+        _discovery = new CheckBox { Text = "允许局域网内的其他电脑搜索并加入此共享", AutoSize = true, Checked = manifest.Settings.DiscoveryEnabled, BackColor = Color.White, Margin = new Padding(0, 2, 0, 2) };
+        var codeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White, Margin = new Padding(0, 0, 0, 2) };
+        _joinCodeLabel = new Label { Text = $"加入码：{_joinCode}", AutoSize = true, Font = Theme.Font(10f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.White, Margin = new Padding(0, 4, 8, 0) };
+        var rotateCode = Ui.SecondaryButton("刷新加入码", 96);
+        rotateCode.Click += (_, _) => { _joinCode = GenerateJoinCode(); _joinCodeLabel.Text = $"加入码：{_joinCode}"; };
+        codeRow.Controls.Add(_joinCodeLabel);
+        codeRow.Controls.Add(rotateCode);
+        discoveryStack.Controls.Add(_discovery);
+        discoveryStack.Controls.Add(codeRow);
+        var discoveryNote = Ui.Label("开启后本机作为主节点时监听 UDP 45889 并添加入站防火墙规则；加入者需输入上面的 6 位加入码。\n仅同一局域网/同一网段可发现；主电脑休眠、关闭或防火墙拦截时请改用加入配置包。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        discoveryNote.MaximumSize = new Size(520, 0);
+        discoveryStack.Controls.Add(discoveryNote);
+        discoveryCard.Controls.Add(discoveryStack);
+        stack.Controls.Add(discoveryCard);
+
         var configCard = new CardPanel { Width = 560, Height = 98, Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 0) };
         var configStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.White };
         configStack.Controls.Add(Ui.Label("配置备份与换机恢复", 10f, FontStyle.Bold));
@@ -408,7 +431,7 @@ public sealed class SettingsDialog : BaseDialog
         configCard.Controls.Add(configStack);
         stack.Controls.Add(configCard);
 
-        var about = Ui.Label("PotluckFS v0.2.3 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
+        var about = Ui.Label("PotluckFS v0.2.4 · 局域网共享文件夹管理工具\n各出一份空间，共享一套目录。界面遵循品牌指南，示例数据仅使用通用名称。", 8.5f, FontStyle.Regular, Theme.TextMuted);
         about.Margin = new Padding(2, 12, 0, 0);
         stack.Controls.Add(about);
         ContentArea.Controls.Add(stack);
@@ -432,10 +455,37 @@ public sealed class SettingsDialog : BaseDialog
             manifest.Settings.AuditRetentionDays = (int)_retention.Value;
             manifest.Settings.AuditArchivePath = _archivePath.Text.Trim();
             manifest.Settings.TrayAutoStart = _tray.Checked;
+            if (_discovery.Checked)
+            {
+                var st = PotluckFS.Windows.DiscoveryService.EnsureFirewallRule();
+                if (!st.Success && !PotluckFS.Windows.WindowsProcess.IsAdministrator())
+                {
+                    var req = new ElevatedRequest { Op = "discovery-firewall" };
+                    if (!ElevatedHelper.RunElevated(req, out var resp, out var err))
+                    {
+                        MessageBox.Show(this, "无法添加局域网发现所需的防火墙规则：" + (string.IsNullOrWhiteSpace(err) ? resp?.Message : err), "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+                else if (!st.Success)
+                {
+                    MessageBox.Show(this, "无法添加局域网发现所需的防火墙规则：" + st.Detail, "开启发现失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (_joinCode.Length != 6) _joinCode = GenerateJoinCode();
+                manifest.Settings.DiscoveryEnabled = true;
+                manifest.Settings.JoinCode = _joinCode;
+            }
+            else
+            {
+                manifest.Settings.DiscoveryEnabled = false;
+            }
             await _setTray(_tray.Checked);
             DialogResult = DialogResult.OK;
             Close();
         };
         CancelButton = cancel;
     }
+
+    private static string GenerateJoinCode() => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 }

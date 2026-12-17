@@ -254,22 +254,39 @@ public sealed class StoragePage : PageBase
             var stats = FileOps.GetStats(dialog.PhysicalFolder);
             var unit = ManifestService.AddStorageUnit(m, dialog.LogicalPath, localNode.Id, stats.TotalBytes, stats.FileCount, Session.ActiveMember!);
             unit.PhysicalPath = dialog.PhysicalFolder;
+            var summary = $"“{unit.LogicalPath}”已登记（{stats.FileCount:N0} 个文件，{Formatting.Bytes(stats.TotalBytes)}）";
 
-            if (WindowsProcess.IsAdministrator())
+            if (!WindowsProcess.IsAdministrator())
             {
-                var acl = SecurityService.ApplyFolderAcl(dialog.PhysicalFolder, m, unit.Id);
-                if (!acl.Success) warnings.Add("NTFS 权限未完全配置：" + acl.Detail);
-                var master = ManifestService.GetMaster(m);
-                var account = string.IsNullOrWhiteSpace(master?.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount;
-                var publishName = $"PotluckFS-{unit.Id}";
-                var share = SecurityService.ConfigureSmbShare(publishName, dialog.PhysicalFolder, account);
-                if (share.Success) unit.ShareName = publishName;
-                else warnings.Add("文件夹已登记，但共享发布失败（其他电脑暂时无法访问）：" + share.Detail);
+                localNode.UsedBytes = m.Units.Where(u => u.OwnerNodeId == localNode.Id).Sum(u => u.SizeBytes);
+                ManifestService.AddLog(m, Session.ActiveMember!, "新增/登记共享文件夹", unit.LogicalPath, "成功", summary + "；等待管理员授权完成共享发布与映射");
+                Session.Save();
+                var keys = new List<string> { "mapping", "network" };
+                if (m.Settings.AuditConfigured) keys.Add("audit");
+                var request = new ElevatedRequest { Op = "fix", CheckKeys = keys };
+                if (ElevatedHelper.RunElevated(request, out _, out var elevateError))
+                {
+                    var updated = Session.Store.Load();
+                    if (updated is not null) Session.SetCluster(updated, ManifestService.GetMaster(updated));
+                    Host.RefreshAll();
+                    Host.ShowToast(summary + "，已通过管理员授权发布共享并建立映射。", "success");
+                }
+                else
+                {
+                    Host.RefreshAll();
+                    Host.ShowToast(summary + "，但系统配置未完成：" + elevateError + "。可在“检查与修复”重试。", "warning");
+                }
+                return;
             }
-            else
-            {
-                warnings.Add("文件夹已登记，但当前未以管理员身份运行：未发布 SMB 共享、未配置权限，其他电脑暂时无法访问该文件夹。");
-            }
+
+            var acl = SecurityService.ApplyFolderAcl(dialog.PhysicalFolder, m, unit.Id);
+            if (!acl.Success) warnings.Add("NTFS 权限未完全配置：" + acl.Detail);
+            var master = ManifestService.GetMaster(m);
+            var account = string.IsNullOrWhiteSpace(master?.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount;
+            var publishName = $"PotluckFS-{unit.Id}";
+            var share = SecurityService.ConfigureSmbShare(publishName, dialog.PhysicalFolder, account);
+            if (share.Success) unit.ShareName = publishName;
+            else warnings.Add("文件夹已登记，但共享发布失败（其他电脑暂时无法访问）：" + share.Detail);
 
             var links = SymbolicLinkService.ApplyAll(m);
             var failed = links.Where(l => !l.Success).ToList();
@@ -277,7 +294,6 @@ public sealed class StoragePage : PageBase
             foreach (var fail in failed) warnings.Add($"入口映射失败：{fail.LinkPath}（{fail.Message}）");
             localNode.UsedBytes = m.Units.Where(u => u.OwnerNodeId == localNode.Id).Sum(u => u.SizeBytes);
 
-            var summary = $"“{unit.LogicalPath}”已登记（{stats.FileCount:N0} 个文件，{Formatting.Bytes(stats.TotalBytes)}）";
             ManifestService.AddLog(m, Session.ActiveMember!, "新增/登记共享文件夹", unit.LogicalPath,
                 warnings.Count == 0 ? "成功" : "部分成功",
                 summary + (warnings.Count > 0 ? "；" + string.Join("；", warnings) : $"；已发布共享 {unit.ShareName}"));

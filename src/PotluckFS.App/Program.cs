@@ -13,6 +13,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (ElevatedHelper.TryRunFromArgs(args, out var elevatedExit)) return elevatedExit;
         var taskArgIndex = Array.FindIndex(args, a => a.Equals("--task", StringComparison.OrdinalIgnoreCase));
         if (taskArgIndex >= 0)
         {

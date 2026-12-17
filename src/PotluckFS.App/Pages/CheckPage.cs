@@ -167,9 +167,23 @@ public sealed class CheckPage : PageBase
         if (!Host.Confirm("确认修复：" + check.Title, actionDescription + "\n\n不会删除、移动或修改任何业务文件。")) return;
         try
         {
-            var result = RealFixService.Apply(m, check.Key, Session.ActiveMember!);
-            Session.Save();
-            var latest = result is null ? check : HealthCheckService.Evaluate(m).FirstOrDefault(c => c.Key == check.Key) ?? result;
+            if (!WindowsProcess.IsAdministrator())
+            {
+                var request = new ElevatedRequest { Op = "fix", CheckKeys = new List<string> { check.Key } };
+                if (!ElevatedHelper.RunElevated(request, out _, out var elevateError))
+                {
+                    Host.ShowToast("修复未完成：" + elevateError, "warning");
+                    return;
+                }
+                ReloadAfterElevated();
+                m = Session.Manifest ?? m;
+            }
+            else
+            {
+                RealFixService.Apply(m, check.Key, Session.ActiveMember!);
+                Session.Save();
+            }
+            var latest = HealthCheckService.Evaluate(m).FirstOrDefault(c => c.Key == check.Key) ?? check;
             var ok = latest.Severity == CheckSeverity.Ok;
             Host.ShowToast($"{check.Title}：{(ok ? "已修复并通过重新检测。" : "仍未通过检测。" + latest.Detail)}", ok ? "success" : "warning");
             Host.RefreshAll();
@@ -198,19 +212,46 @@ public sealed class CheckPage : PageBase
         var list = string.Join("\n", fixable.Select(c => "• " + c.Title));
         if (!Host.Confirm("一键修复全部", $"将修复以下 {fixable.Count} 项：\n{list}\n\n只修改共享、映射、ACL/SACL、计划任务与状态记录，不碰业务文件。")) return;
         int done = 0;
+        var keys = fixable.Select(c => c.Key).ToList();
+        if (!WindowsProcess.IsAdministrator())
+        {
+            var request = new ElevatedRequest { Op = "fix", CheckKeys = keys };
+            if (!ElevatedHelper.RunElevated(request, out _, out var elevateError))
+            {
+                Host.ShowToast("一键修复未完成：" + elevateError, "warning");
+                return;
+            }
+            ReloadAfterElevated();
+            m = Session.Manifest ?? m;
+        }
+        else
+        {
+            foreach (var check in fixable)
+            {
+                try
+                {
+                    RealFixService.Apply(m, check.Key, Session.ActiveMember!);
+                }
+                catch { }
+            }
+            Session.Save();
+        }
+        var finalChecks = HealthCheckService.Evaluate(m);
         foreach (var check in fixable)
         {
-            try
-            {
-                RealFixService.Apply(m, check.Key, Session.ActiveMember!);
-                var latest = HealthCheckService.Evaluate(m).FirstOrDefault(c => c.Key == check.Key);
-                if (latest?.Severity == CheckSeverity.Ok) done++;
-            }
-            catch { }
+            if (finalChecks.FirstOrDefault(c => c.Key == check.Key)?.Severity == CheckSeverity.Ok) done++;
         }
-        Session.Save();
         Host.ShowToast($"修复并通过重新检测 {done}/{fixable.Count} 项；其余项仍存在，请按提示人工处理。", done == fixable.Count ? "success" : "warning");
         Host.RefreshAll();
+    }
+
+    private void ReloadAfterElevated()
+    {
+        var updated = Session.Store.Load();
+        if (updated is null) return;
+        var activeId = Session.ActiveMember?.Id;
+        var member = updated.Members.FirstOrDefault(x => x.Id == activeId && x.IsActive) ?? ManifestService.GetMaster(updated);
+        Session.SetCluster(updated, member);
     }
 
     private CardPanel BuildScopeCard()

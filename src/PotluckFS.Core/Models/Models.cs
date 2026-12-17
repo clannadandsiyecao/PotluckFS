@@ -245,6 +245,8 @@ public sealed class ClusterSettings
     public int AuditArchiveHour { get; set; } = 1;
     public bool KeepSource24HoursDefault { get; set; }
     public string AuditArchivePath { get; set; } = string.Empty;
+    public bool DiscoveryEnabled { get; set; }
+    public string JoinCode { get; set; } = string.Empty;
 }
 
 public sealed class CheckResult

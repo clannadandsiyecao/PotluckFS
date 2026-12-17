@@ -23,20 +23,31 @@ public static class RealFixService
             {
                 var localUnits = localNode is null
                     ? new List<StorageUnit>()
-                    : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id).ToList();
+                    : manifest.Units.Where(u => u.OwnerNodeId == localNode.Id && string.IsNullOrWhiteSpace(u.ShareName)).ToList();
                 if (!WindowsProcess.IsAdministrator())
                 {
                     ManifestService.AddLog(manifest, actor, "发布文件夹共享", "本机", "失败", "需要管理员权限发布 SMB 共享");
                     break;
                 }
+                if (localUnits.Count == 0)
+                {
+                    ManifestService.AddLog(manifest, actor, "发布文件夹共享", localNode?.DisplayName ?? Environment.MachineName, "成功", "本机已登记的文件夹都已有共享名，无需重复发布");
+                    break;
+                }
                 var master = ManifestService.GetMaster(manifest);
                 var account = string.IsNullOrWhiteSpace(master?.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master!.WindowsAccount;
                 var details = new List<string>();
-                bool allPublished = localUnits.Count > 0;
+                bool allPublished = true;
                 foreach (var unit in localUnits)
                 {
-                    var publishName = string.IsNullOrWhiteSpace(unit.ShareName) ? $"PotluckFS-{unit.Id}" : unit.ShareName;
+                    var publishName = $"PotluckFS-{unit.Id}";
                     var dir = AppPaths.ResolveUnitPath(manifest, unit);
+                    var acl = SecurityService.ApplyFolderAcl(dir, manifest, unit.Id);
+                    if (!acl.Success)
+                    {
+                        allPublished = false;
+                        details.Add($"{unit.LogicalPath}：NTFS 权限未完全配置（{acl.Detail}）");
+                    }
                     var share = SecurityService.ConfigureSmbShare(publishName, dir, account);
                     if (share.Success)
                     {

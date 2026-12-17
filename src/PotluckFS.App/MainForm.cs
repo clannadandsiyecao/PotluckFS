@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     private readonly Label _syncLabel;
     private readonly ComboBox _identityCombo;
     private int _identityOffset;
+    private DiscoveryResponder? _discoveryResponder;
     private readonly Label _roleLabel;
     private readonly Panel _sidebar;
     private readonly Panel _topBar;
@@ -88,7 +89,7 @@ public sealed class MainForm : Form
         };
         settingsButton.Click += (_, _) => OpenSettings();
         bottom.Controls.Add(settingsButton);
-        bottom.Controls.Add(new Label { Text = "v0.2.3 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
+        bottom.Controls.Add(new Label { Text = "v0.2.4 · Windows 原生能力", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 60) });
         bottom.Controls.Add(new Label { Text = "文件默认只存一份", AutoSize = true, Font = Theme.Font(8f), ForeColor = Theme.TextMuted, BackColor = Color.White, Location = new Point(18, 78) });
 
         _navPanel = new FlowLayoutPanel
@@ -181,6 +182,7 @@ public sealed class MainForm : Form
             foreach (var button in _navButtons.Values) button.Enabled = true;
             Navigate(PageKind.Dashboard, refresh: true);
             if (_session.Manifest.Settings.TrayAutoStart) EnableTray();
+            SyncDiscoveryResponder();
         }
         else
         {
@@ -275,6 +277,7 @@ public sealed class MainForm : Form
             _welcomePage?.Visible.Equals(false);
             Navigate(_currentPage, refresh: true);
             UpdateTopBar();
+            SyncDiscoveryResponder();
         }
         finally
         {
@@ -385,54 +388,68 @@ public sealed class MainForm : Form
             ShowToast("配置文件存在但无法解析，为避免覆盖原数据，暂不能新建共享。请先人工备份/修复原配置。", "danger");
             return;
         }
-        if (!WindowsProcess.IsAdministrator())
-        {
-            var choice = MessageBox.Show(this,
-                "创建共享需要管理员权限（用于发布文件夹 SMB 共享、配置 NTFS 权限与审核策略、注册计划任务）。\n\n" +
-                "如果不用管理员身份创建，其他电脑将无法访问本机共享，检查页也会出现无法修复的问题。\n\n" +
-                "是否以管理员身份重新启动 PotluckFS？",
-                "需要管理员权限", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (choice == DialogResult.Yes)
-            {
-                try
-                {
-                    var exe = Environment.ProcessPath ?? Application.ExecutablePath;
-                    Process.Start(new ProcessStartInfo { FileName = exe, UseShellExecute = true, Verb = "runas" });
-                    Application.Exit();
-                }
-                catch (Exception ex)
-                {
-                    ShowToast("未获得管理员权限：" + ex.Message, "warning");
-                }
-            }
-            return;
-        }
         using var wizard = new InitWizardForm();
         if (wizard.ShowDialog(this) != DialogResult.OK || wizard.CreatedManifest is null) return;
         var manifest = wizard.CreatedManifest;
         _session.SetCluster(manifest, wizard.CreatedMaster);
         _currentPage = PageKind.Dashboard;
         Navigate(PageKind.Dashboard);
+        var setupNote = string.Empty;
+        if (wizard.DeferredPrivilegedSetup)
+        {
+            ShowToast("共享已创建，正在等待管理员授权以完成共享发布与系统配置…", "warning");
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                var req = new ElevatedRequest
+                {
+                    Op = "apply-init",
+                    AuditSelected = wizard.CreatedAuditSelected,
+                    RegisterTasks = wizard.CreatedRegisterTasks
+                };
+                var elevatedOk = ElevatedHelper.RunElevated(req, out var elevatedResp, out var elevatedErr);
+                var updated = _session.Store.Load();
+                if (updated is not null)
+                {
+                    manifest = updated;
+                    _session.SetCluster(updated, ManifestService.GetMaster(updated));
+                }
+                if (!elevatedOk)
+                    setupNote = elevatedErr + (string.IsNullOrWhiteSpace(elevatedResp?.Message) ? string.Empty : "：" + elevatedResp.Message);
+            }
+            catch (Exception ex)
+            {
+                setupNote = ex.Message;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+            RefreshAll();
+            if (!string.IsNullOrEmpty(setupNote))
+                ShowToast("共享已创建，但系统配置未完成：" + setupNote + "。可在“检查与修复”中点击修复重试。", "warning");
+        }
         if (!manifest.Backup.Enabled)
         {
-            ShowToast("共享已创建。备份已跳过：请尽快在“文件恢复中心”配置备份。", "warning");
+            if (setupNote.Length == 0) ShowToast("共享已创建。备份已跳过：请尽快在“文件恢复中心”配置备份。", "warning");
             return;
         }
-        ShowToast("共享已创建，正在执行首次备份并校验…", "success");
+        if (setupNote.Length == 0) ShowToast("共享已创建，正在执行首次备份并校验…", "success");
         Cursor = Cursors.WaitCursor;
         try
         {
             var backup = await BackupService.RunBackupAsync(manifest, _session.Store, wizard.CreatedMaster);
             _session.Save();
-            if (backup.Success)
-                ShowToast("共享已创建，首次备份完成并已逐文件校验。", "success");
-            else
-                ShowToast("共享已创建，但首次备份未完成：" + backup.Message, "warning");
+            if (setupNote.Length == 0)
+            {
+                if (backup.Success) ShowToast("共享已创建，首次备份完成并已逐文件校验。", "success");
+                else ShowToast("共享已创建，但首次备份未完成：" + backup.Message, "warning");
+            }
         }
         catch (Exception ex)
         {
             _session.Save();
-            ShowToast("共享已创建，但首次备份失败：" + ex.Message, "warning");
+            if (setupNote.Length == 0) ShowToast("共享已创建，但首次备份失败：" + ex.Message, "warning");
         }
         finally
         {
@@ -721,5 +738,37 @@ public sealed class MainForm : Form
             return;
         }
         DisableTray();
+        try { _discoveryResponder?.Dispose(); } catch { }
+        _discoveryResponder = null;
+    }
+
+    private void SyncDiscoveryResponder()
+    {
+        var m = _session.Manifest;
+        var shouldRun = false;
+        if (m is not null && !m.IsDemo && m.Settings.DiscoveryEnabled)
+        {
+            var masterNode = m.Nodes.FirstOrDefault(n => n.Id == m.MasterNodeId);
+            shouldRun = masterNode is not null && AppPaths.IsLocalNode(masterNode);
+        }
+        if (!shouldRun)
+        {
+            if (_discoveryResponder is not null)
+            {
+                try { _discoveryResponder.Dispose(); } catch { }
+                _discoveryResponder = null;
+            }
+            return;
+        }
+        if (_discoveryResponder is not null) return;
+        try
+        {
+            _discoveryResponder = new DiscoveryResponder(() => _session.Manifest);
+            _discoveryResponder.Start();
+        }
+        catch
+        {
+            _discoveryResponder = null;
+        }
     }
 }

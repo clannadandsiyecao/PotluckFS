@@ -48,6 +48,9 @@ public sealed class InitWizardForm : Form
 
     public ClusterManifest? CreatedManifest { get; private set; }
     public Member? CreatedMaster { get; private set; }
+    public bool DeferredPrivilegedSetup { get; private set; }
+    public bool CreatedAuditSelected { get; private set; }
+    public bool CreatedRegisterTasks { get; private set; }
 
     public InitWizardForm()
     {
@@ -726,84 +729,20 @@ public sealed class InitWizardForm : Form
         checksums.Add($"✓ 已登记共享文件夹“{unit.LogicalPath}”（{stats.FileCount} 个文件，{Formatting.Bytes(stats.TotalBytes)}）");
         checksums.Add($"✓ 统一访问入口已就绪：{entryPath}");
 
-        // 符号链接、共享、ACL 与计划任务为系统级操作，失败不阻断创建，但如实报告
-        try
-        {
-            var links = SymbolicLinkService.ApplyAll(manifest);
-            var failed = links.Count(l => !l.Success);
-            checksums.Add(failed == 0 ? "✓ 本地目录映射已建立" : $"! 目录映射 {links.Count - failed}/{links.Count} 成功：{links.First(l => !l.Success).Message}");
-            manifest.Nodes[0].PendingMappings = failed;
-        }
-        catch (Exception ex)
-        {
-            manifest.Nodes[0].PendingMappings = manifest.Units.Count;
-            checksums.Add("! 目录映射未完成：" + ex.Message);
-        }
-
+        // 符号链接、共享、ACL、审核与计划任务为系统级操作；普通权限下由主窗口在 UAC 授权后交给提权子进程完成。
+        CreatedAuditSelected = auditSelected;
+        CreatedRegisterTasks = _registerTasks.Checked;
         if (WindowsProcess.IsAdministrator())
         {
-            var masterAccount = string.IsNullOrWhiteSpace(master.WindowsAccount) ? WindowsProcess.CurrentUserAccount() : master.WindowsAccount;
-            var acl = SecurityService.ApplyFolderAcl(storageFolder, manifest, unit.Id);
-            checksums.Add(acl.Success ? "✓ 共享文件夹 NTFS 权限已按成员配置" : "! NTFS 权限配置失败：" + acl.Detail);
-
-            // 发布“实际存储文件夹”，不再把统一访问入口或整盘共享出去。
-            var publishName = $"PotluckFS-{unit.Id}";
-            var share = SecurityService.ConfigureSmbShare(publishName, storageFolder, masterAccount);
-            if (share.Success)
-            {
-                unit.ShareName = publishName;
-                checksums.Add($"✓ 已发布文件夹共享：\\\\这台电脑\\{publishName}");
-            }
-            else
-            {
-                checksums.Add("! 文件夹共享发布失败（其他电脑暂时无法访问该文件夹）：" + share.Detail);
-            }
-
-            if (auditSelected)
-            {
-                var audit = SecurityService.EnableAuditPolicy(_readAudit.Checked);
-                var storageSacl = SecurityService.ApplyFolderAudit(storageFolder);
-                bool auditOk = audit.Success && storageSacl.Success;
-                manifest.Settings.AuditConfigured = auditOk;
-                manifest.Nodes[0].AuditConfigured = auditOk;
-                checksums.Add(auditOk
-                    ? "✓ 文件系统审核策略与文件夹 SACL 已启用"
-                    : "! 审核配置未完全生效：" + (!audit.Success ? audit.Detail : storageSacl.Detail));
-            }
-            else
-            {
-                checksums.Add("! 未勾选任何审核事件：未启用审核策略与文件夹 SACL");
-            }
-
-            if (_registerTasks.Checked)
-            {
-                var exe = Environment.ProcessPath ?? Application.ExecutablePath;
-                var includeArchive = manifest.Settings.AuditArchiveEnabled;
-                var tasks = ScheduledTaskService.RegisterCoreTasks(exe, manifest.Backup.BackupTimeHour, manifest.Settings.AuditArchiveHour,
-                    includeSync: true,
-                    includeBackup: manifest.Backup.Enabled,
-                    includeArchive: includeArchive,
-                    includeCleanup: false);
-                var syncOk = tasks.FirstOrDefault(r => r.TaskName.EndsWith("\\Sync", StringComparison.OrdinalIgnoreCase))?.Success == true;
-                var backupOk = !manifest.Backup.Enabled || tasks.FirstOrDefault(r => r.TaskName.EndsWith("\\Backup", StringComparison.OrdinalIgnoreCase))?.Success == true;
-                manifest.Nodes[0].SyncTaskOk = syncOk;
-                manifest.Nodes[0].BackupTaskOk = backupOk;
-                var taskOk = tasks.Count(t => t.Success);
-                var names = string.Join("/", tasks.Select(t => t.TaskName.Split('\\').Last()));
-                checksums.Add(taskOk == tasks.Count
-                    ? $"✓ 已按勾选注册计划任务：{names}"
-                    : $"! 计划任务 {taskOk}/{tasks.Count} 成功（{names}）：{tasks.First(t => !t.Success).Detail.Split('\n')[0]}");
-            }
-            else
-            {
-                checksums.Add("! 未勾选注册计划任务：本机同步/备份/归档任务未安装，可在设置中按需开启");
-            }
+            DeferredPrivilegedSetup = false;
+            checksums.AddRange(PrivilegedSetupService.ApplyInit(manifest, master, auditSelected, _registerTasks.Checked));
         }
         else
         {
-            checksums.Add("! 当前未以管理员身份运行：未发布文件夹共享、未配置 ACL/审核策略、未注册计划任务；其他电脑暂时无法访问本机文件夹。请以管理员身份重新运行并完成共享，或在检查与修复中补做");
+            DeferredPrivilegedSetup = true;
+            checksums.Add("! 点击“完成”后会请求一次管理员授权（UAC），用于建立目录映射、发布文件夹共享、配置 NTFS 权限/审核与计划任务");
         }
-        checksums.Add("! 普通成员账号映射与凭据需在各成员电脑上配置，软件不保存明文密码；加入时请导出加入配置包");
+        checksums.Add("! 普通成员账号映射与凭据需在各成员电脑上配置，软件不保存明文密码；加入时请使用加入配置包或局域网发现");
 
         manifest.LocalEntryPath = entryPath;
         manifest.LastChecks = HealthCheckService.Evaluate(manifest);

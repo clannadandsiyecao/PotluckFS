@@ -16,6 +16,7 @@ public sealed class JoinWizardForm : Form
     private readonly Label _previewLabel;
     private ClusterManifest? _package;
     private List<Member> _candidates = new();
+    private string? _discoveredJson;
 
     public ClusterManifest? JoinedManifest { get; private set; }
     public Member? JoinedMember { get; private set; }
@@ -36,7 +37,7 @@ public sealed class JoinWizardForm : Form
 
         var header = new Panel { Dock = DockStyle.Top, Height = 92, BackColor = Color.White, Padding = new Padding(28, 16, 28, 8) };
         header.Controls.Add(new Label { Text = "加入已有共享", AutoSize = true, Font = Theme.Font(16f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.White, Location = new Point(28, 16) });
-        header.Controls.Add(new Label { Text = "选择主用户导出的“加入配置包”，选择自己的成员身份并设置本机统一访问入口", AutoSize = true, Font = Theme.Font(8.75f), ForeColor = Theme.TextSecondary, BackColor = Color.White, Location = new Point(29, 50) });
+        header.Controls.Add(new Label { Text = "自动搜索同一局域网共享，或用配置包加入；选择成员身份并设置本机统一访问入口", AutoSize = true, Font = Theme.Font(8.75f), ForeColor = Theme.TextSecondary, BackColor = Color.White, Location = new Point(29, 50) });
 
         var body = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(28, 4, 28, 10), AutoScroll = true };
         var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, BackColor = Color.White };
@@ -52,6 +53,7 @@ public sealed class JoinWizardForm : Form
             using var dialog = new OpenFileDialog { Filter = "PotluckFS 加入配置包 (*.json)|*.json|所有文件 (*.*)|*.*", Title = "选择加入配置包" };
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
+                _discoveredJson = null;
                 _packageBox.Text = dialog.FileName;
                 LoadPackage();
             }
@@ -85,10 +87,13 @@ public sealed class JoinWizardForm : Form
         var loadRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.White, Margin = new Padding(0, 10, 0, 8) };
         var loadButton = Ui.SecondaryButton("读取并检查配置包", 164);
         loadButton.Click += (_, _) => LoadPackage();
+        var searchButton = Ui.SecondaryButton("搜索局域网共享", 148);
+        searchButton.Click += async (_, _) => await SearchLanAsync();
         loadRow.Controls.Add(loadButton);
-        _statusLabel = new Label { Text = "请先选择主用户导出的加入配置包。", AutoSize = true, MaximumSize = new Size(430, 0), ForeColor = Theme.TextSecondary, BackColor = Color.White, Margin = new Padding(8, 8, 0, 0) };
-        loadRow.Controls.Add(_statusLabel);
+        loadRow.Controls.Add(searchButton);
+        _statusLabel = new Label { Text = "请选择配置包，或点击“搜索局域网共享”自动发现；也可用加入配置包。", AutoSize = true, MaximumSize = new Size(610, 0), ForeColor = Theme.TextSecondary, BackColor = Color.White, Margin = new Padding(0, 6, 0, 4) };
         table.Controls.Add(loadRow, 0, row); table.SetColumnSpan(loadRow, 2); row++;
+        table.Controls.Add(_statusLabel, 0, row); table.SetColumnSpan(_statusLabel, 2); row++;
 
         _previewLabel = new Label
         {
@@ -99,7 +104,7 @@ public sealed class JoinWizardForm : Form
             BackColor = Color.FromArgb(0xF8, 0xFA, 0xFC),
             Padding = new Padding(14, 12, 14, 12),
             Margin = new Padding(0, 4, 0, 0),
-            Text = "使用步骤：\n1. 在主用户电脑的“存储与迁移”页点击“导出加入配置包”，把生成的 json 文件发到这台电脑；\n2. 选择配置包，选择自己的成员身份并设置本机统一访问入口；\n3. 点击“加入共享”。若部分入口未建立，会如实列出原因，可在“检查与修复”中重试。\n\n说明：跨电脑访问文件夹时，如 Windows 弹出账号密码提示，请输入存放电脑的共享账号（向主用户获取）；本软件不保存密码。"
+            Text = "使用步骤：\n1. 主用户在本机“设置 → 局域网发现与加入码”开启发现并把 6 位加入码告知你；你点击“搜索局域网共享”，输入加入码即可自动读取配置（同一局域网/网段）；\n2. 搜不到时，请主用户在“存储与迁移”页点击“导出加入配置包”，把 json 文件发给你，再选择配置包；\n3. 选择自己的成员身份并设置本机统一访问入口，点击“加入共享”；部分入口未建立时会如实列出原因，可在“检查与修复”中重试。\n\n说明：跨电脑访问文件夹时，如 Windows 弹出账号密码提示，请输入存放电脑的共享账号（向主用户获取）；本软件不保存密码。"
         };
         table.Controls.Add(_previewLabel, 0, row); table.SetColumnSpan(_previewLabel, 2);
         body.Controls.Add(table);
@@ -142,18 +147,23 @@ public sealed class JoinWizardForm : Form
     private void LoadPackage()
     {
         var path = _packageBox.Text.Trim().Trim('"');
-        if (string.IsNullOrWhiteSpace(path))
+        string json;
+        if (_discoveredJson is not null && path.StartsWith("局域网：", StringComparison.Ordinal))
         {
-            _statusLabel.ForeColor = Theme.Danger;
-            _statusLabel.Text = "请先选择加入配置包文件。";
-            _joinButton.Enabled = false;
-            return;
+            json = _discoveredJson;
         }
-        _statusLabel.ForeColor = Theme.TextSecondary;
-        _statusLabel.Text = "正在读取配置包…";
-        Application.DoEvents();
-        try
+        else
         {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                _statusLabel.ForeColor = Theme.Danger;
+                _statusLabel.Text = "请先选择加入配置包文件，或点击“搜索局域网共享”。";
+                _joinButton.Enabled = false;
+                return;
+            }
+            _statusLabel.ForeColor = Theme.TextSecondary;
+            _statusLabel.Text = "正在读取配置包…";
+            Application.DoEvents();
             if (!File.Exists(path))
             {
                 _statusLabel.ForeColor = Theme.Danger;
@@ -161,13 +171,84 @@ public sealed class JoinWizardForm : Form
                 _joinButton.Enabled = false;
                 return;
             }
-            var manifest = ClusterStore.Deserialize(File.ReadAllText(path));
+            try { json = File.ReadAllText(path); }
+            catch (Exception ex)
+            {
+                _statusLabel.ForeColor = Theme.Danger;
+                _statusLabel.Text = "读取失败：" + ex.Message;
+                _joinButton.Enabled = false;
+                return;
+            }
+        }
+        if (ApplyPackageJson(json))
+        {
+            _statusLabel.ForeColor = Theme.Success;
+            _statusLabel.Text = _discoveredJson is not null && path.StartsWith("局域网：", StringComparison.Ordinal)
+                ? "已通过局域网读取配置，请选择身份并点击“加入共享”。"
+                : "读取成功。";
+        }
+    }
+
+    private async Task SearchLanAsync()
+    {
+        _statusLabel.ForeColor = Theme.TextSecondary;
+        _statusLabel.Text = "正在搜索局域网中的共享（约 3 秒）…";
+        _joinButton.Enabled = false;
+        Application.DoEvents();
+        var found = await DiscoveryService.SearchAsync(3000);
+        if (found.Count == 0)
+        {
+            _statusLabel.ForeColor = Theme.Danger;
+            _statusLabel.Text = "未发现共享。请确认主用户已打开 PotluckFS，并在“设置 → 局域网发现与加入码”开启发现、双方在同一网段；跨网段或无法发现时请使用加入配置包。";
+            return;
+        }
+        DiscoveryAnnouncement? chosen;
+        if (found.Count == 1)
+        {
+            chosen = found[0];
+        }
+        else
+        {
+            using var pick = new DiscoveryPickDialog(found);
+            if (pick.ShowDialog(this) != DialogResult.OK || pick.Selected is null) return;
+            chosen = pick.Selected;
+        }
+        string code;
+        using (var codeDialog = new JoinCodeDialog(chosen))
+        {
+            if (codeDialog.ShowDialog(this) != DialogResult.OK) return;
+            code = codeDialog.JoinCode;
+        }
+        _statusLabel.ForeColor = Theme.TextSecondary;
+        _statusLabel.Text = "正在验证加入码并读取共享配置…";
+        Application.DoEvents();
+        var response = await DiscoveryService.FetchAsync(chosen.Address, code);
+        if (!response.Ok || string.IsNullOrWhiteSpace(response.PackageJson))
+        {
+            _statusLabel.ForeColor = Theme.Danger;
+            _statusLabel.Text = string.IsNullOrWhiteSpace(response.Message) ? "通过局域网读取共享配置失败。" : response.Message;
+            return;
+        }
+        _discoveredJson = response.PackageJson;
+        _packageBox.Text = $"局域网：{chosen.ShareName}（{chosen.MasterHostName} / {chosen.Address}）";
+        if (ApplyPackageJson(_discoveredJson))
+        {
+            _statusLabel.ForeColor = Theme.Success;
+            _statusLabel.Text = "已通过局域网读取配置，请选择身份并点击“加入共享”。";
+        }
+    }
+
+    private bool ApplyPackageJson(string json)
+    {
+        try
+        {
+            var manifest = ClusterStore.Deserialize(json);
             if (manifest is null || manifest.IsDemo || manifest.Members.Count == 0 || manifest.Nodes.Count == 0)
             {
                 _statusLabel.ForeColor = Theme.Danger;
-                _statusLabel.Text = "配置包内容无效或不是由主用户导出的加入配置包。";
+                _statusLabel.Text = "配置内容无效或不是主用户导出的加入配置。";
                 _joinButton.Enabled = false;
-                return;
+                return false;
             }
             _package = manifest;
             _candidates = manifest.Members.Where(m => m.IsActive && m.Role != MemberRole.Master).ToList();
@@ -177,15 +258,13 @@ public sealed class JoinWizardForm : Form
             if (_candidates.Count == 0)
             {
                 _statusLabel.ForeColor = Theme.Danger;
-                _statusLabel.Text = "配置包中没有可加入的普通成员或副管理员。请主用户先在成员列表添加成员，再重新导出加入配置包。";
+                _statusLabel.Text = "共享里没有可加入的普通成员或副管理员。请主用户先在成员列表添加成员，再重试。";
                 _joinButton.Enabled = false;
-                _previewLabel.Text = "无法加入：配置包中只有主用户。";
-                return;
+                _previewLabel.Text = "无法加入：当前共享只有主用户。";
+                return false;
             }
             _memberCombo.SelectedIndex = 0;
             var missing = JoinPackageService.DescribeMissingShares(manifest);
-            _statusLabel.ForeColor = Theme.Success;
-            _statusLabel.Text = "读取成功。";
             var host = manifest.Nodes.FirstOrDefault(n => n.Id == manifest.MasterNodeId);
             _previewLabel.Text =
                 $"共享名称：{manifest.ShareName}\n" +
@@ -197,12 +276,14 @@ public sealed class JoinWizardForm : Form
                     : $"注意：有 {missing.Count} 个文件夹尚未发布共享，加入后这些文件夹会如实显示不可用：\n  - {string.Join("\n  - ", missing.Take(5))}{(missing.Count > 5 ? "\n  - …" : string.Empty)}\n") +
                 "\n点击“加入共享”后会保存配置并尝试在本机建立统一访问入口；失败项会明确列出，不会假装成功。";
             _joinButton.Enabled = true;
+            return true;
         }
         catch (Exception ex)
         {
             _statusLabel.ForeColor = Theme.Danger;
             _statusLabel.Text = "读取失败：" + ex.Message;
             _joinButton.Enabled = false;
+            return false;
         }
     }
 

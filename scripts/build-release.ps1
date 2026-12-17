@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.2.3'
+    [string]$Version = '0.2.4'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ PotluckFS v$Version 便携版
 
 1. 解压整个文件夹。
 2. 双击 PotluckFS.exe 即可运行，无需安装 .NET。
-3. 首次使用建议右键“以管理员身份运行”，以便配置共享、计划任务和 Windows 审核策略。
+3. 双击 PotluckFS.exe 即可正常运行，无需安装 .NET，也不需要“以管理员身份运行”；创建共享、发布共享、修复系统项或开启局域网发现时才会单独弹出管理员授权（UAC）。
 4. 数据默认保存在 %ProgramData%\PotluckFS（不可写时回退到 %LocalAppData%\PotluckFS）。
 5. 安装版 Setup.exe 会安装到当前用户的 LocalAppData\Programs\PotluckFS，并创建桌面和开始菜单快捷方式。
 "@
