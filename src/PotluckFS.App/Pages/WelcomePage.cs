@@ -74,18 +74,20 @@ public sealed class WelcomePage : PageBase
         {
             ColumnCount = 2,
             RowCount = 1,
-            Height = 240,
+            Height = 236,
             BackColor = Color.Transparent,
             Margin = new Padding(0)
         };
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var create = BuildActionCard(
             "创建新共享",
             "我是主用户，第一次使用",
             "设置共享名称与本地入口，添加成员，\n配置审计、备份与计划任务。",
             "开始创建", true, () => Host.OpenInitWizard());
+        create.Dock = DockStyle.Fill;
         create.Margin = new Padding(0, 0, 8, 0);
 
         var join = BuildActionCard(
@@ -93,6 +95,7 @@ public sealed class WelcomePage : PageBase
             "主用户已经创建好共享",
             "输入主节点地址与邀请码，\n在本机建立同名入口并映射存储目录。",
             "开始加入", false, () => Host.OpenJoinWizard());
+        join.Dock = DockStyle.Fill;
         join.Margin = new Padding(8, 0, 0, 0);
 
         table.Controls.Add(create, 0, 0);
@@ -118,6 +121,11 @@ public sealed class WelcomePage : PageBase
         descLabel.AutoSize = true;
         descLabel.MaximumSize = new Size(420, 0);
         descLabel.Margin = new Padding(0, 0, 0, 18);
+        stack.Resize += (_, _) =>
+        {
+            int width = Math.Max(160, stack.ClientSize.Width - 2);
+            if (descLabel.MaximumSize.Width != width) descLabel.MaximumSize = new Size(width, 0);
+        };
         var button = primary ? Ui.PrimaryButton(buttonText, 128) : Ui.SecondaryButton(buttonText, 128, Theme.Primary);
         button.Height = 38;
         button.Click += (_, _) => onClick();
@@ -131,7 +139,7 @@ public sealed class WelcomePage : PageBase
 
     private CardPanel BuildNotes()
     {
-        var card = new CardPanel { Height = 126, Padding = new Padding(24, 18, 24, 16) };
+        var card = new CardPanel { Height = 214, Padding = new Padding(24, 18, 24, 16) };
         var stack = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -142,9 +150,24 @@ public sealed class WelcomePage : PageBase
         var title = Ui.Label("它是怎么工作的", 10.5f, FontStyle.Bold);
         title.Margin = new Padding(0, 0, 0, 8);
         stack.Controls.Add(title);
-        stack.Controls.Add(Ui.Label("• 前置条件：所有电脑已接入同一个局域网，可通过 IP 或主机名互相访问（软件不负责创建局域网）。", 9f, FontStyle.Regular, Theme.TextSecondary));
-        stack.Controls.Add(Ui.Label("• 每台电脑有同名本地入口，入口下的文件夹是指向存放电脑的符号链接；移动文件夹只改幕后映射，路径不变。", 9f, FontStyle.Regular, Theme.TextSecondary));
-        stack.Controls.Add(Ui.Label("• 文件默认只存一份；操作记录依赖 Windows 审核策略与 SACL；误删恢复依赖定时备份。", 9f, FontStyle.Regular, Theme.TextSecondary));
+        var bullets = new[]
+        {
+            Ui.Label("• 前置条件：所有电脑已接入同一个局域网，可通过 IP 或主机名互相访问（软件不负责创建局域网）。", 9f, FontStyle.Regular, Theme.TextSecondary),
+            Ui.Label("• 每台电脑有同名本地入口，入口下的文件夹是指向存放电脑的符号链接；移动文件夹只改幕后映射，路径不变。", 9f, FontStyle.Regular, Theme.TextSecondary),
+            Ui.Label("• 文件默认只存一份；操作记录依赖 Windows 审核策略与 SACL；误删恢复依赖定时备份。", 9f, FontStyle.Regular, Theme.TextSecondary)
+        };
+        foreach (var bullet in bullets)
+        {
+            bullet.AutoSize = true;
+            bullet.MaximumSize = new Size(1000, 0);
+            stack.Controls.Add(bullet);
+        }
+        stack.Resize += (_, _) =>
+        {
+            int width = Math.Max(240, stack.ClientSize.Width - 4);
+            foreach (var bullet in bullets)
+                if (bullet.MaximumSize.Width != width) bullet.MaximumSize = new Size(width, 0);
+        };
 
         var demoLink = new LinkLabel
         {
