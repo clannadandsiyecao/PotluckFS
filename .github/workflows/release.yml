@@ -26,11 +26,39 @@ jobs:
           $version = "${{ github.ref_name }}".TrimStart('v')
           ./scripts/build-release.ps1 -Version $version
 
+      - name: Generate release body
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $text = Get-Content CHANGELOG.md -Raw -Encoding UTF8
+          $match = [regex]::Match($text, "(?ms)^## v" + [regex]::Escape($version) + ".*?(?=^## v|\z)")
+          $changes = if ($match.Success) { $match.Value.Trim() } else { "详见仓库 CHANGELOG.md。" }
+          $notes = @(
+            '## 下载说明',
+            '',
+            "- **安装版（推荐）**：下载 ``PotluckFS-v$version-win-x64-Setup.exe``，双击安装。默认装到当前用户目录，并创建桌面和开始菜单快捷方式。",
+            "- **便携版**：下载 ``PotluckFS-v$version-win-x64-portable.zip``，解压整个文件夹后双击 ``PotluckFS.exe``，无需安装 .NET。",
+            '- **运行权限**：首次使用建议右键“以管理员身份运行”，以便配置共享、计划任务和审核策略。',
+            '- **数据位置**：默认保存在 ``%ProgramData%\PotluckFS``（不可写时回退到 ``%LocalAppData%\PotluckFS``）。',
+            '',
+            '## 首次使用流程',
+            '',
+            '1. **创建共享**：打开 PotluckFS，创建新共享，选择本机实际要共享的文件夹，按需勾选备份、审核和计划任务。',
+            '2. **添加成员**：在“成员与权限”添加其他成员。',
+            '3. **其他电脑加入**：主用户在“存储与迁移”点击“导出加入配置包”把 json 文件发给对方；对方在“加入已有共享”选择配置包、自己的成员身份和本机统一访问入口，点击“加入共享”。',
+            '4. **跨电脑访问**：若 Windows 弹出账号密码提示，请输入存放电脑的共享账号；本软件不保存密码。',
+            '',
+            '> 说明：迁移当前仅做“复制到目标电脑并校验”，不切换目录归属、不删除源文件。'
+          ) -join "`n"
+          Set-Content -Path release-body.md -Value ($changes + "`n`n" + $notes + "`n") -Encoding UTF8
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: PotluckFS ${{ github.ref_name }}
-          generate_release_notes: true
+          body_path: release-body.md
           fail_on_unmatched_files: true
           files: |
             release/PotluckFS-*-win-x64-Setup.exe
